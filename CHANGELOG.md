@@ -1,5 +1,10 @@
 # Release notes
 
+## v2026.11.29.1 — 29 November 2026
+
+This release improves how the site checks and reports whether it is available.
+
+
 ## v2026.11.23.1 — 23 November 2026
 
 The home page brings your latest writing into view, while small touches make it easier to browse and share.
