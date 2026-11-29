@@ -21,27 +21,10 @@
 //           Browsers that read the record (Chromium, and Firefox with DNS over HTTPS, 21 Nov
 //           2026) switch to https:// before sending anything and must not fall back. Address
 //           hints are refused: they would go stale when GitHub changes its addresses.
-//   ingest  the error-reporting DSN on the live home page belongs to a Sentry project that
-//           accepts error events sent from the site's own origin and refuses them from any
-//           other website. The DSN is public in every page, and the Sentry organisation's
-//           quota is shared with other projects, so a project that allows every origin lets
-//           any site flood it. The probe is a real error event, since that is what costs
-//           quota, sent from the site first and then from another origin. It carries an ordinary
-//           browser's user agent. A web crawler's user agent is not a fair probe: Sentry's
-//           web-crawler filter answers 200 to it before the origin rule, on about 1 in 3 requests
-//           from another website (21 Nov 2026), so a run of those 200s looks like the origin rule
-//           is off. Once the relay has loaded the project, an ordinary browser gets 403 every
-//           time the origin is not allowed. A cold relay answers 200 first, with an event id that
-//           is never stored (Sentry counts it as an intentional CORS drop). A burst sent together
-//           can all land in that window, and so can a quick sequence sent one at a time (CI run
-//           44954078081 got 200 on all 8). The check sends them one at a time, stops at the first
-//           403, and, if a whole sequence is accepted, waits once for the relay to load and tries
-//           again. The site's own copy is stored as
-//           one issue named "domain-check origin probe"; that is the probe, not a visitor's error.
-//           An empty client report is not a fair probe either: the same day Sentry answered 200
-//           to 5 of 154 from another origin while refusing 114 of 114 events from it. A visit that
-//           sends no Origin (a script, not a browser) is still accepted; Sentry's organisation-wide
-//           spike protection is the backstop for that.
+//   ingest  the live home page routes browser errors through the shared capped tunnel. A
+//           real error event from the site's origin must be accepted, and one from another
+//           origin must be refused. The accepted probe is stored as "domain-check origin probe";
+//           it is the check, not a visitor's error.
 //   security-txt  /.well-known/security.txt follows RFC 9116 and does not expire within
 //           MIN_DAYS. Each release renews it (scripts/security-txt.mjs).
 //
@@ -76,7 +59,7 @@ const RESOLVERS = {
  * @typedef {{ priority: number, target: string, params: Map<string, string> }} HttpsRecord
  * @typedef {{ host: string, issuer: string, validTo: Date }} CertFacts
  * @typedef {{ url: string, status: number, location: string }} RedirectFacts
- * @typedef {{ page: string, dsn: boolean, own?: number, foreign?: number, refused?: number, sent?: number }} IngestFacts
+ * @typedef {{ page: string, tunnel: boolean, own?: number, foreign?: number }} IngestFacts
  * @typedef {{ url: string, status: number, text: string }} SecurityTxtFacts
  * @typedef {{ domain: string, now: Date, dns: DnsFacts[], certs: CertFacts[], redirects: RedirectFacts[], ingest: IngestFacts, securityTxt: SecurityTxtFacts }} Facts
  */
@@ -173,20 +156,12 @@ export function evaluate(/** @type {Facts} */ facts) {
       failures.push(`https: ${url} answered ${status}${location ? ` → ${location}` : ""}, not a permanent redirect to https://`);
     }
   }
-  const { page, dsn, own, foreign } = facts.ingest;
-  if (!dsn) {
-    failures.push(`ingest: ${page} carries no Sentry DSN, so browser errors on the live site are not reported`);
+  const { page, tunnel, own, foreign } = facts.ingest;
+  if (!tunnel) {
+    failures.push(`ingest: ${page} does not route browser reports through the shared capped tunnel`);
   } else {
-    if (own !== 200) failures.push(`ingest: Sentry answered ${own} to a report from https://${facts.domain}, so the site's own error reports are refused`);
-    // A cold relay answers 200 and an event id before the project's origin rule has loaded, then
-    // drops the event (Sentry counts it as an intentional CORS drop; the id is never stored). A
-    // warm relay answers 403, and keeps answering 403. One 403 is the rule; a project that allows
-    // every origin answers 200 to all of them.
-    const refused = facts.ingest.refused ?? (foreign === 403 ? 1 : 0);
-    const sent = facts.ingest.sent ?? 1;
-    if (refused < 1) {
-      failures.push(`ingest: Sentry refused ${refused} of ${sent} reports from another website; set the project's Allowed Domains to ${facts.domain} only`);
-    }
+    if (own !== 200) failures.push(`ingest: report tunnel answered ${own} to a report from https://${facts.domain}, so the site's own error reports are refused`);
+    if (foreign !== 403) failures.push(`ingest: report tunnel answered ${foreign} to a report from another website, so the origin restriction is not active`);
   }
   const { url, status, text } = facts.securityTxt;
   if (status !== 200) {
@@ -197,10 +172,10 @@ export function evaluate(/** @type {Facts} */ facts) {
   return failures;
 }
 
-/** The Sentry DSN the page's error loader carries, or null. */
-export function findDsn(/** @type {string} */ html) {
-  const m = /"(https:\/\/[0-9a-f]{32}@[a-z0-9.-]+\.ingest(?:\.[a-z]+)?\.sentry\.io\/\d+)"/.exec(html);
-  return m ? new URL(m[1]) : null;
+/** Whether the page's error loader routes reports through its shared tunnel. */
+export function hasReportTunnel(/** @type {string} */ html) {
+  return html.includes('tunnel:"https://report.automancer.uk/e/waseemilyas-portfolio"') &&
+    html.includes('dsn:"https://00000000000000000000000000000000@report.automancer.uk/0"');
 }
 
 /** Retries a network read once, so one dropped packet does not fail a release. */
@@ -264,11 +239,10 @@ export function probeEnvelope(/** @type {string} */ domain, /** @type {Date} */ 
   return `${JSON.stringify({ event_id: eventId, sent_at: now.toISOString() })}\n{"type":"event"}\n${JSON.stringify(event)}\n`;
 }
 
-/** Posts the probe event to the DSN's envelope endpoint as a browser on `origin` would. */
-function report(/** @type {URL} */ dsn, /** @type {string} */ domain, /** @type {string} */ origin) {
-  const url = `${dsn.origin}/api${dsn.pathname}/envelope/?sentry_key=${dsn.username}&sentry_version=7`;
+/** Posts the probe event to the shared tunnel as a browser on `origin` would. */
+function report(/** @type {string} */ tunnel, /** @type {string} */ domain, /** @type {string} */ origin) {
   return twice(async () => {
-    const res = await fetch(url, {
+    const res = await fetch(tunnel, {
       method: "POST",
       headers: { origin, "user-agent": PROBE_USER_AGENT, "content-type": "text/plain;charset=UTF-8" },
       body: probeEnvelope(domain),
@@ -280,27 +254,6 @@ function report(/** @type {URL} */ dsn, /** @type {string} */ domain, /** @type 
   });
 }
 
-const FOREIGN_TRIES = 8;
-/** A cold relay can accept a whole quick sequence. One wait, then one more sequence. */
-const COLD_PAUSE_MS = 5_000;
-
-/**
- * Foreign-origin probes, one at a time, stopping at the first 403. If a whole sequence is
- * accepted, waits once so a cold relay can load the project, then sends one more sequence.
- * @returns {Promise<number[]>}
- */
-async function foreignProbes(/** @type {URL} */ dsn, /** @type {string} */ domain) {
-  /** @type {number[]} */
-  const statuses = [];
-  for (let round = 0; round < 2 && !statuses.includes(403); round++) {
-    if (round === 1) await new Promise((resolve) => setTimeout(resolve, COLD_PAUSE_MS));
-    for (let i = 0; i < FOREIGN_TRIES && !statuses.includes(403); i++) {
-      statuses.push(await report(dsn, domain, FOREIGN_ORIGIN));
-    }
-  }
-  return statuses;
-}
-
 /** @returns {Promise<IngestFacts>} */
 async function ingest(/** @type {string} */ domain) {
   const page = `https://${domain}/`;
@@ -309,18 +262,11 @@ async function ingest(/** @type {string} */ domain) {
     if (!res.ok) throw new Error(`${page} answered ${res.status}`);
     return res.text();
   });
-  const dsn = findDsn(html);
-  if (!dsn) return { page, dsn: false };
-  // The site's own report first. Sentry's own origin is always accepted. A foreign origin is
-  // refused with 403 once the relay has the project, but a cold relay answers 200 (with an event
-  // id that is never stored) until it has. Measured on 21 Nov 2026 against waseemilyas-portfolio,
-  // whose allowedDomains is waseemilyas.uk only: eight probes sent together all got 200 (CI run
-  // 44948674924), and eight sent one at a time still all got 200 (CI run 44954078081). One 403
-  // is the rule. A project that allows every origin answers 200 to both sequences and still fails.
-  const own = await report(dsn, domain, `https://${domain}`);
-  const statuses = await foreignProbes(dsn, domain);
-  const refused = statuses.filter((status) => status === 403).length;
-  return { page, dsn: true, own, foreign: statuses.at(-1), refused, sent: statuses.length };
+  const tunnel = hasReportTunnel(html) ? "https://report.automancer.uk/e/waseemilyas-portfolio" : null;
+  if (!tunnel) return { page, tunnel: false };
+  const own = await report(tunnel, domain, `https://${domain}`);
+  const foreign = await report(tunnel, domain, FOREIGN_ORIGIN);
+  return { page, tunnel: true, own, foreign };
 }
 
 /** @returns {Promise<SecurityTxtFacts>} */
@@ -361,9 +307,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   for (const { host, issuer, validTo } of facts.certs) console.log(`[domain] ${host}: ${issuer}, valid to ${validTo.toISOString().slice(0, 10)}`);
   const { own, foreign } = facts.ingest;
-  if (facts.ingest.dsn) {
-    const { refused, sent } = facts.ingest;
-    console.log(`[domain] Sentry ingest: own origin ${own}, another website ${refused ?? (foreign === 403 ? 1 : 0)} of ${sent ?? 1} refused`);
+  if (facts.ingest.tunnel) {
+    console.log(`[domain] report tunnel: own origin ${own}, another website ${foreign}`);
   }
   if (failures.length) {
     for (const failure of failures) console.error(`✗ ${failure}`);
