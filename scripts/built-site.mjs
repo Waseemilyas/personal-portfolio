@@ -13,9 +13,6 @@ import { promisify } from "node:util";
 const ELEVENTY = "node_modules/@11ty/eleventy/cmd.cjs";
 const DONE = ".build-complete";
 
-/** A test DSN, so the build carries error reporting as production does. Nothing is sent to it. */
-export const TEST_DSN = "https://0123456789abcdef0123456789abcdef@o1.ingest.de.sentry.io/1";
-
 /** False when the site can be built, or the reason a build test is skipped. */
 export const skipReason = existsSync(ELEVENTY) ? false : "eleventy not installed — run pnpm install";
 
@@ -48,7 +45,7 @@ async function build() {
   if (existsSync(join(outDir, DONE))) return outDir;
   await promisify(execFile)(process.execPath, [ELEVENTY, "--output", outDir], {
     timeout: 180_000,
-    env: { ...process.env, SENTRY_DSN: TEST_DSN },
+    env: process.env,
   });
   writeFileSync(join(outDir, DONE), "");
   return outDir;

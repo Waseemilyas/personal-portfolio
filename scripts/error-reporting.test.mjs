@@ -150,7 +150,9 @@ test("error reporting sends errors and source lines without visitor browsing dat
       assert.ok(sent.every(({ body }) => !body.includes(marker)), `visitor data reached the ingest: ${marker}`);
     }
     assert.equal(sent.length, 6, "send only the six diagnostic events, with no sessions or duplicate warnings");
-    assert.ok(sent.every((s) => s.url.startsWith("https://o1.ingest.de.sentry.io/api/1/envelope/")), "reports go only to the DSN's ingest");
+    assert.ok(sent.every((s) => s.url === "https://report.automancer.uk/e/waseemilyas-portfolio"), "reports go only to the capped report tunnel");
+    assert.ok(policyMeta.content.split("; ").find((rule) => rule.startsWith("connect-src "))?.split(" ").includes("https://report.automancer.uk"),
+      "the policy allows only the configured report tunnel origin");
     assert.ok(sent.every((s) => s.referrerPolicy === "no-referrer"), "omit the transport referrer too");
     assert.deepEqual(first.request, { url: `${site}/404.html` });
     assert.equal(first.release, window.document.querySelector('meta[name="waseemilyas-revision"]').content);

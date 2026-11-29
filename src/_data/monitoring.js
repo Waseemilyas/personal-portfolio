@@ -23,33 +23,20 @@ if (actual !== SDK_SHA384) {
   throw new Error(`vendor/${SDK_FILE} does not match its pinned SHA-384; restore the unmodified Sentry bundle`);
 }
 
-const dsn = process.env.SENTRY_DSN || "";
+// The public key is deliberately a placeholder. The shared report tunnel owns the
+// real project key and enforces its per-network, per-app and estate caps.
+const dsn = "https://00000000000000000000000000000000@report.automancer.uk/0";
+const tunnel = "https://report.automancer.uk/e/waseemilyas-portfolio";
 
 let sentrySdkUrl = "";
 let sentrySdkIntegrity = "";
 let sentryDsnJson = "";
 /** Origins the page needs for Sentry, listed in the Content Security Policy. */
-let cspConnectOrigins = /** @type {string[]} */ ([]);
-if (dsn) {
-  try {
-    const dsnUrl = new URL(dsn);
-    const hostnameParts = dsnUrl.hostname.split(".");
-    const ingestIndex = hostnameParts.indexOf("ingest");
-    const sentryIngestHost =
-      ingestIndex > 0 &&
-      ["sentry", "io"].every((part, index) =>
-        hostnameParts[hostnameParts.length - 2 + index] === part,
-      );
-    if (dsnUrl.protocol === "https:" && dsnUrl.username && sentryIngestHost) {
-      sentrySdkUrl = `/assets/js/${SDK_FILE}`;
-      sentrySdkIntegrity = `sha384-${SDK_SHA384}`;
-      sentryDsnJson = JSON.stringify(dsnUrl.href);
-      cspConnectOrigins = [dsnUrl.origin];
-    }
-  } catch {
-    // An unset or malformed build secret must never stop a static-site deploy.
-  }
-}
+const dsnUrl = new URL(dsn);
+sentrySdkUrl = `/assets/js/${SDK_FILE}`;
+sentrySdkIntegrity = `sha384-${SDK_SHA384}`;
+sentryDsnJson = JSON.stringify(dsnUrl.href);
+const cspConnectOrigins = [new URL(tunnel).origin];
 
 // Default export only: Eleventy exposes a data file with named exports as its module namespace.
-export default { sdkFile: SDK_FILE, sentrySdkUrl, sentrySdkIntegrity, sentryDsnJson, cspConnectOrigins };
+export default { sdkFile: SDK_FILE, sentrySdkUrl, sentrySdkIntegrity, sentryDsnJson, sentryTunnel: tunnel, cspConnectOrigins };

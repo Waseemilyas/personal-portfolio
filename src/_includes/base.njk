@@ -61,8 +61,8 @@
 <link rel="alternate" type="application/atom+xml" title="{{ site.shortTitle }} — Notes" href="/notes/feed.xml">
 
 {% if monitoring.sentrySdkUrl %}
-<!-- Error monitoring is configured only in production builds via SENTRY_DSN.
-     Nothing third-party loads on a normal visit: the pinned Sentry SDK is served
+<!-- Error monitoring uses the capped report tunnel. Nothing third-party loads on a normal visit:
+     the pinned Sentry SDK is served
      from this site and downloaded only after the first error, which is held and
      reported once it arrives, together with any that follow. -->
 <script>
@@ -140,6 +140,7 @@
       s.onload = function () {
         Sentry.init({
           dsn: {{ monitoring.sentryDsnJson | safe }},
+          tunnel: "{{ monitoring.sentryTunnel }}",
           release: "{{ siteRevision }}",
           // SDK 11 collects these by default; userInfo would let Sentry infer the visitor's IP.
           dataCollection: {

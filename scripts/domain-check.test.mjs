@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { PROBE_USER_AGENT, evaluate, findDsn, parseCaa, parseHttps, probeEnvelope } from "./domain-check.mjs";
+import { PROBE_USER_AGENT, evaluate, hasReportTunnel, parseCaa, parseHttps, probeEnvelope } from "./domain-check.mjs";
 import { expiresFor } from "./security-txt.mjs";
 
 const now = new Date("2026-11-20T00:00:00Z");
@@ -22,7 +22,7 @@ const facts = (change = {}) => ({
   dns: [{ resolver: "r", ad: true, caaAd: true, caa: STRICT, httpsAd: true, https: HTTPS_RR }],
   certs: [{ host: "example.test", issuer: "Let's Encrypt", validTo: new Date("2027-01-20T00:00:00Z") }],
   redirects: [{ url: "http://example.test/", status: 301, location: "https://example.test/" }],
-  ingest: { page: "https://example.test/", dsn: true, own: 200, foreign: 403 },
+  ingest: { page: "https://example.test/", tunnel: true, own: 200, foreign: 403 },
   securityTxt: securityTxt(),
   ...change,
 });
@@ -84,26 +84,18 @@ test("DNSSEC, certificate and redirect rules", () => {
   fails(facts({ redirects: [{ url: "http://example.test/", status: 302, location: "https://example.test/" }] }), /answered 302/);
 });
 
-test("error-report origin rules", () => {
+test("report tunnel origin rules", () => {
   const ingest = (/** @type {Partial<import("./domain-check.mjs").IngestFacts>} */ change) =>
-    facts({ ingest: { page: "https://example.test/", dsn: true, own: 200, foreign: 403, refused: 8, sent: 8, ...change } });
-  // Sentry's default Allowed Domains is "*": every report from another website is accepted.
-  fails(ingest({ refused: 0, sent: 8, foreign: 200 }), /refused 0 of 8 reports from another website/);
-  // A cold relay answers 200 before it has loaded the project, then drops the event. The check
-  // sends probes one at a time, waits once if a whole sequence is accepted, and stops at the
-  // first 403, so one refusal is the rule holding.
-  assert.deepEqual(evaluate(ingest({ refused: 1, sent: 3, foreign: 403 })), []);
-  assert.deepEqual(evaluate(ingest({ refused: 1, sent: 9, foreign: 403 })), []);
-  fails(ingest({ own: 403 }), /site's own error reports are refused/);
-  fails(ingest({ dsn: false, own: undefined, foreign: undefined, refused: undefined, sent: undefined }), /carries no Sentry DSN/);
+    facts({ ingest: { page: "https://example.test/", tunnel: true, own: 200, foreign: 403, ...change } });
+  fails(ingest({ foreign: 200 }), /report tunnel answered 200 to a report from another website/);
+  assert.deepEqual(evaluate(ingest({ foreign: 403 })), []);
+  fails(ingest({ own: 403 }), /report tunnel answered 403 to a report from https:\/\/example.test/);
+  fails(ingest({ tunnel: false, own: undefined, foreign: undefined }), /does not route browser reports through the shared capped tunnel/);
 });
 
-test("finds the DSN in the minified error loader", () => {
-  const key = "ab".repeat(16); // a dummy public key in the DSN shape
-  const dsn = findDsn(`<script>Sentry.init({dsn:"https://${key}@o1.ingest.de.sentry.io/42",release:"x"})</script>`);
-  assert.equal(dsn?.username, key);
-  assert.equal(dsn?.pathname, "/42");
-  assert.equal(findDsn('<script>fetch("https://example.test/")</script>'), null);
+test("recognizes the placeholder DSN and tunnel in the minified error loader", () => {
+  assert.equal(hasReportTunnel('<script>Sentry.init({dsn:"https://00000000000000000000000000000000@report.automancer.uk/0",tunnel:"https://report.automancer.uk/e/waseemilyas-portfolio"})</script>'), true);
+  assert.equal(hasReportTunnel('<script>fetch("https://example.test/")</script>'), false);
 });
 
 test("the ingest probe is an ordinary browser error, not a crawler", () => {
