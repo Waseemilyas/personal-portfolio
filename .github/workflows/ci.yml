@@ -24,7 +24,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
-      - uses: Automancer-Ltd/estate-checks@dc1864014e2a459f97d16ddd6aa7b884551d8c8e # v1.9.0
+      - uses: Automancer-Ltd/estate-checks@b2ef5f9101d5f2bc1ee1065044595fd1f9f5b01d # v1.12.2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         env:
           npm_config_audit: "false"
