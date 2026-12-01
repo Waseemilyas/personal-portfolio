@@ -18,12 +18,12 @@
   "devDependencies": {
     "@11ty/eleventy": "4.0.0-alpha.12",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "esbuild": "0.28.2",
     "jsdom": "^31.0.1",
-    "oxlint": "1.94.0",
+    "oxlint": "1.95.0",
     "parse5": "8.1.1",
-    "tsrs": "7.1.0-beta.tsrs4"
+    "tsrs": "7.1.0-beta.tsrs5"
   },
   "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0"
 }
