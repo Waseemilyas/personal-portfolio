@@ -295,6 +295,17 @@ address hints or ECH keys, which would go stale when GitHub changes its servers,
 `h3`, which Pages does not serve. `www` is a CNAME, which cannot carry its own HTTPS
 record, so `http://www.waseemilyas.uk/` still answers with GitHub's plaintext 301 to the apex.
 
+The domain is verified for GitHub Pages on the owner's GitHub account (since 12 Dec 2026),
+so no other GitHub account can attach `waseemilyas.uk`, `www` or any subdomain to its own
+Pages site, even if this repository's Pages link drops. The proof is a DNSSEC-signed TXT
+record at `_github-pages-challenge-waseemilyas.waseemilyas.uk`, which must stay published.
+The domain check fails if GitHub's Pages API (read with the workflow token, `pages: read`)
+stops showing the site bound to the domain, verified, with no verification lapsing and
+HTTPS enforced; if the challenge record goes missing or unsigned; if the apex's A
+(or, once published, AAAA) records differ from what `waseemilyas.github.io` resolves to; if
+`www` stops being a CNAME to `waseemilyas.github.io.`; or if a name nobody published
+resolves, which means a wildcard record, a takeover risk even on a verified domain.
+
 Browser errors go to Sentry, and a normal visit makes no request for it. The first
 error or blocked resource on a page downloads the pinned Sentry SDK
 (`vendor/sentry-<version>.min.js`, served as `/assets/js/`, checked by SHA-384 at

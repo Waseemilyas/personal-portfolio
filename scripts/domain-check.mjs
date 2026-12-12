@@ -27,11 +27,21 @@
 //           it is the check, not a visitor's error.
 //   security-txt  /.well-known/security.txt follows RFC 9116 and does not expire within
 //           MIN_DAYS. Each release renews it (scripts/security-txt.mjs).
+//   pages   the domain cannot be taken over through GitHub Pages. GitHub's Pages API (read
+//           with the workflow's token, `pages: read`) reports the site bound to the domain,
+//           the domain verified on the owner's account, no verification lapsing and HTTPS
+//           enforced. The owner's DNSSEC-signed _github-pages-challenge TXT record stays
+//           published (GitHub: "keep the TXT record ... to make sure your custom domain
+//           remains verified"). The apex points only at the addresses the owner's github.io name
+//           resolves to (GitHub Pages' own, so none are written here), www is a
+//           CNAME to the owner's github.io name, and the zone has no wildcard record, which
+//           GitHub says is an immediate takeover risk even on a verified domain.
 //
 // The www name is a CNAME to GitHub, so GitHub's own CAA records govern it; its
 // certificate is the apex's (one certificate covers both names).
 //
-// Usage: node scripts/domain-check.mjs [--domain waseemilyas.uk]
+// Usage: GITHUB_TOKEN=... node scripts/domain-check.mjs [--domain waseemilyas.uk] [--repo owner/name]
+// (GH_TOKEN works too; the token needs only read access to the repository's Pages.)
 
 import { randomUUID } from "node:crypto";
 import { connect } from "node:tls";
@@ -48,6 +58,8 @@ export const FOREIGN_ORIGIN = "https://origin-probe.invalid";
 export const PROBE_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 /** ALPN protocols GitHub Pages answers on 443 (no HTTP/3: it sends no Alt-Svc). */
 export const SERVED_ALPN = ["h2", "http/1.1"];
+/** The repository whose GitHub Pages site serves the domain. */
+export const PAGES_REPO = "Waseemilyas/personal-portfolio";
 const RESOLVERS = {
   cloudflare: "https://cloudflare-dns.com/dns-query",
   google: "https://dns.google/resolve",
@@ -61,7 +73,9 @@ const RESOLVERS = {
  * @typedef {{ url: string, status: number, location: string }} RedirectFacts
  * @typedef {{ page: string, tunnel: boolean, own?: number, foreign?: number }} IngestFacts
  * @typedef {{ url: string, status: number, text: string }} SecurityTxtFacts
- * @typedef {{ domain: string, now: Date, dns: DnsFacts[], certs: CertFacts[], redirects: RedirectFacts[], ingest: IngestFacts, securityTxt: SecurityTxtFacts }} Facts
+ * @typedef {{ status: string | null, cname: string | null, protected_domain_state?: string | null, pending_domain_unverified_at?: string | null, https_enforced?: boolean }} PagesSite
+ * @typedef {{ repo: string, api: number, site?: PagesSite, apex: string[], apexV6: string[], githubA: string[], githubAAAA: string[], www: string[], challenge: string[], challengeAd: boolean, wildcard: string[] }} PagesFacts
+ * @typedef {{ domain: string, now: Date, dns: DnsFacts[], certs: CertFacts[], redirects: RedirectFacts[], ingest: IngestFacts, securityTxt: SecurityTxtFacts, pages: PagesFacts }} Facts
  */
 
 /** Parses one CAA answer as resolvers print it: `0 issue "letsencrypt.org"`. */
@@ -102,6 +116,56 @@ function httpsRecordProblems(/** @type {string} */ domain, /** @type {string[]} 
     const alpn = (r.params.get("alpn") ?? "").split(",").filter(Boolean);
     const unserved = alpn.filter((p) => !SERVED_ALPN.includes(p));
     if (unserved.length) problems.push(`HTTPS record ${at} advertises ${unserved.join(", ")}, which GitHub Pages does not serve`);
+  }
+  return problems;
+}
+
+/** The TXT name that proves the account `owner` controls `domain` for GitHub Pages. */
+export const challengeName = (/** @type {string} */ owner, /** @type {string} */ domain) =>
+  `_github-pages-challenge-${owner.toLowerCase()}.${domain}`;
+
+const sameSet = (/** @type {string[]} */ a, /** @type {string[]} */ b) =>
+  a.length === b.length && a.every((x) => b.includes(x));
+
+/** Every way another GitHub account could serve the domain, or the binding has drifted. */
+function pagesProblems(/** @type {string} */ domain, /** @type {PagesFacts} */ pages) {
+  const owner = pages.repo.split("/")[0];
+  const problems = [];
+  const { api, site } = pages;
+  if (api === 0) {
+    problems.push(`no GITHUB_TOKEN, so ${pages.repo}'s GitHub Pages settings could not be read; run it with a token that can read Pages`);
+  } else if (api !== 200 || !site) {
+    problems.push(`GitHub's Pages API answered ${api} for ${pages.repo}, so the site may no longer be published there and another account could claim ${domain}`);
+  } else {
+    if (site.cname !== domain) problems.push(`${pages.repo} serves ${site.cname ?? "no custom domain"}, not ${domain}`);
+    if (site.protected_domain_state !== "verified") {
+      problems.push(`${domain} is not verified on ${owner}'s GitHub account (state ${site.protected_domain_state ?? "none"}), so if the Pages link drops another account can serve the domain`);
+    }
+    if (site.pending_domain_unverified_at) problems.push(`GitHub will unverify ${domain} at ${site.pending_domain_unverified_at}; restore the challenge TXT record`);
+    if (site.https_enforced !== true) problems.push(`${pages.repo} does not enforce HTTPS`);
+    if (site.status === "errored") problems.push(`${pages.repo}'s last Pages build errored`);
+  }
+  const challenge = challengeName(owner, domain);
+  if (pages.challenge.filter(Boolean).length !== 1) {
+    problems.push(`${challenge} has ${pages.challenge.length} TXT records, not GitHub's one challenge value; GitHub keeps ${domain} verified only while it stays published`);
+  } else if (!pages.challengeAd) {
+    problems.push(`${challenge} answer is not DNSSEC-authenticated`);
+  }
+  const github = `${owner.toLowerCase()}.github.io`;
+  if (!pages.githubA.length) {
+    problems.push(`${github} resolves to no address, so GitHub Pages' addresses could not be compared`);
+  } else if (!sameSet(pages.apex, pages.githubA)) {
+    problems.push(`${domain} A records are ${pages.apex.join(", ") || "missing"}, not exactly ${github}'s ${pages.githubA.join(", ")}`);
+  }
+  if (pages.apexV6.length && !sameSet(pages.apexV6, pages.githubAAAA)) {
+    problems.push(`${domain} AAAA records ${pages.apexV6.join(", ")} are not exactly ${github}'s ${pages.githubAAAA.join(", ") || "(none)"}`);
+  }
+  const www = `${github}.`;
+  if (pages.www.length !== 1 || pages.www[0].toLowerCase() !== www) {
+    problems.push(`www.${domain} is ${pages.www.length ? `a CNAME to ${pages.www.join(", ")}` : "not a CNAME"}, not to ${www}`);
+  }
+  if (pages.wildcard.length) {
+    problems.push(`a name nobody published (${pages.wildcard.join(", ")}) resolves, so the zone has a wildcard record; GitHub warns that is an immediate takeover risk`);
   }
   return problems;
 }
@@ -169,6 +233,7 @@ export function evaluate(/** @type {Facts} */ facts) {
   } else {
     for (const problem of securityTxtProblems(text, { url, now: facts.now, minDays: MIN_DAYS })) failures.push(`security-txt: ${url} ${problem}`);
   }
+  for (const problem of pagesProblems(facts.domain, facts.pages)) failures.push(`pages: ${problem}`);
   return failures;
 }
 
@@ -188,13 +253,14 @@ async function twice(/** @type {() => Promise<any>} */ read) {
   }
 }
 
-async function dns(/** @type {string} */ resolver, /** @type {string} */ name, /** @type {string} */ type) {
+/** One DNS answer; `absentOk` also accepts NXDOMAIN, for a name that may not exist. */
+async function dns(/** @type {string} */ resolver, /** @type {string} */ name, /** @type {string} */ type, absentOk = false) {
   const url = `${RESOLVERS[/** @type {keyof typeof RESOLVERS} */ (resolver)]}?name=${encodeURIComponent(name)}&type=${type}&do=1`;
   return twice(async () => {
     const res = await fetch(url, { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) throw new Error(`${resolver} answered ${res.status} for ${name} ${type}`);
     const body = await res.json();
-    if (body.Status !== 0) throw new Error(`${resolver} answered DNS status ${body.Status} for ${name} ${type}`);
+    if (body.Status !== 0 && !(absentOk && body.Status === 3)) throw new Error(`${resolver} answered DNS status ${body.Status} for ${name} ${type}`);
     return body;
   });
 }
@@ -278,13 +344,54 @@ function securityTxt(/** @type {string} */ domain) {
   });
 }
 
-/** Reads the live facts for `domain`. */
-export async function gather(/** @type {string} */ domain) {
+/** @type {(body: any, type: number) => string[]} The record data of `type` in a resolver answer. */
+const answers = (body, type) =>
+  (body.Answer ?? []).filter((/** @type {{ type: number }} */ r) => r.type === type).map((/** @type {{ data: string }} */ r) => r.data);
+
+/** @returns {Promise<PagesFacts>} */
+async function pages(/** @type {string} */ domain, /** @type {string} */ repo) {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  /** @type {{ api: number, site?: PagesSite }} */
+  const read = !token ? { api: 0 } : await twice(async () => {
+    const res = await fetch(`https://api.github.com/repos/${repo}/pages`, {
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status >= 500) throw new Error(`GitHub's Pages API answered ${res.status}`);
+    return res.ok ? { api: res.status, site: await res.json() } : (await res.body?.cancel(), { api: res.status });
+  });
+  const owner = repo.split("/")[0];
+  // Cloudflare answers a name that does not exist with NOERROR and no records (compact denial).
+  const unpublished = `pages-probe-${randomUUID().slice(0, 8)}.${domain}`;
+  const github = `${owner.toLowerCase()}.github.io`;
+  const [a, aaaa, githubA, githubAAAA, www, challenge, wildcard] = await Promise.all([
+    dns("cloudflare", domain, "A"),
+    dns("cloudflare", domain, "AAAA"),
+    dns("cloudflare", github, "A"),
+    dns("cloudflare", github, "AAAA"),
+    dns("cloudflare", `www.${domain}`, "CNAME"),
+    dns("cloudflare", challengeName(owner, domain), "TXT", true),
+    dns("cloudflare", unpublished, "A", true),
+  ]);
+  return {
+    repo,
+    ...read,
+    apex: answers(a, 1),
+    apexV6: answers(aaaa, 28),
+    githubA: answers(githubA, 1),
+    githubAAAA: answers(githubAAAA, 28),
+    www: answers(www, 5),
+    challenge: answers(challenge, 16).map((t) => t.replace(/^"|"$/g, "")),
+    challengeAd: challenge.AD === true,
+    wildcard: [...answers(wildcard, 1), ...answers(wildcard, 5)],
+  };
+}
+
+/** Reads the live facts for `domain`, served by the GitHub Pages site of `repo`. */
+export async function gather(/** @type {string} */ domain, /** @type {string} */ repo = PAGES_REPO) {
   const dnsFacts = await Promise.all(Object.keys(RESOLVERS).map(async (resolver) => {
     const [a, caa, https] = await Promise.all([dns(resolver, domain, "A"), dns(resolver, domain, "CAA"), dns(resolver, domain, "HTTPS")]);
-    /** @type {(body: any, type: number) => string[]} */
-    const data = (body, type) => (body.Answer ?? []).filter((/** @type {{ type: number }} */ r) => r.type === type).map((/** @type {{ data: string }} */ r) => r.data);
-    return { resolver, ad: a.AD === true, caaAd: caa.AD === true, caa: data(caa, 257), httpsAd: https.AD === true, https: data(https, 65) };
+    return { resolver, ad: a.AD === true, caaAd: caa.AD === true, caa: answers(caa, 257), httpsAd: https.AD === true, https: answers(https, 65) };
   }));
   const hosts = [domain, `www.${domain}`];
   return {
@@ -295,12 +402,13 @@ export async function gather(/** @type {string} */ domain) {
     redirects: await Promise.all(hosts.map((host) => redirect(`http://${host}/`))),
     ingest: await ingest(domain),
     securityTxt: await securityTxt(domain),
+    pages: await pages(domain, repo),
   };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const { values } = parseArgs({ options: { domain: { type: "string", default: "waseemilyas.uk" } } });
-  const facts = await gather(String(values.domain));
+  const { values } = parseArgs({ options: { domain: { type: "string", default: "waseemilyas.uk" }, repo: { type: "string", default: PAGES_REPO } } });
+  const facts = await gather(String(values.domain), String(values.repo));
   const failures = evaluate(facts);
   for (const { resolver, caa, https } of facts.dns) {
     console.log(`[domain] ${resolver} CAA: ${caa.join(" | ") || "none"}; HTTPS: ${https.join(" | ") || "none"}`);
@@ -310,9 +418,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (facts.ingest.tunnel) {
     console.log(`[domain] report tunnel: own origin ${own}, another website ${foreign}`);
   }
+  const site = facts.pages.site;
+  console.log(`[domain] GitHub Pages: API ${facts.pages.api}, domain ${site?.cname ?? "none"} ${site?.protected_domain_state ?? "unverified"}, challenge TXT records ${facts.pages.challenge.length}, www → ${facts.pages.www.join(", ") || "none"}`);
   if (failures.length) {
     for (const failure of failures) console.error(`✗ ${failure}`);
     process.exit(1);
   }
-  console.log(`[domain] ${values.domain}: CAA, certificates, DNSSEC, HTTPS redirects and record, error-report origins and security.txt all pass`);
+  console.log(`[domain] ${values.domain}: CAA, certificates, DNSSEC, HTTPS redirects and record, error-report origins, security.txt and GitHub Pages binding all pass`);
 }

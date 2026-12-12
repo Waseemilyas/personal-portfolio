@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { PROBE_USER_AGENT, evaluate, hasReportTunnel, parseCaa, parseHttps, probeEnvelope } from "./domain-check.mjs";
+import { PROBE_USER_AGENT, challengeName, evaluate, hasReportTunnel, parseCaa, parseHttps, probeEnvelope } from "./domain-check.mjs";
 import { expiresFor } from "./security-txt.mjs";
 
 const now = new Date("2026-11-20T00:00:00Z");
@@ -15,6 +15,23 @@ const securityTxt = (expires = expiresFor(now), extra = "") => ({
   status: 200,
   text: `# x\nContact: mailto:a@example.test\nExpires: ${expires}\nCanonical: ${TXT_URL}\n${extra}`,
 });
+// Documentation addresses (RFC 5737, RFC 3849) stand in for what owner.github.io resolves to.
+const GITHUB_A = ["192.0.2.1", "192.0.2.2"];
+const GITHUB_AAAA = ["2001:db8::1", "2001:db8::2"];
+/** @type {import("./domain-check.mjs").PagesFacts} */
+const PAGES = {
+  repo: "Owner/site",
+  api: 200,
+  site: { status: "built", cname: "example.test", protected_domain_state: "verified", pending_domain_unverified_at: null, https_enforced: true },
+  apex: [...GITHUB_A].reverse(),
+  apexV6: [],
+  githubA: GITHUB_A,
+  githubAAAA: GITHUB_AAAA,
+  www: ["owner.github.io."],
+  challenge: ["0123abcd"],
+  challengeAd: true,
+  wildcard: [],
+};
 /** @param {Partial<import("./domain-check.mjs").Facts>} change */
 const facts = (change = {}) => ({
   domain: "example.test",
@@ -24,6 +41,7 @@ const facts = (change = {}) => ({
   redirects: [{ url: "http://example.test/", status: 301, location: "https://example.test/" }],
   ingest: { page: "https://example.test/", tunnel: true, own: 200, foreign: 403 },
   securityTxt: securityTxt(),
+  pages: PAGES,
   ...change,
 });
 const dnsWith = (/** @type {Partial<import("./domain-check.mjs").DnsFacts>} */ change) =>
@@ -116,4 +134,33 @@ test("security.txt rules", () => {
   fails(facts({ securityTxt: securityTxt("2028-01-01T00:00:00Z") }), /less than a year/);
   fails(facts({ securityTxt: { ...securityTxt(), text: securityTxt().text.replace(/Contact.*\n/, "") } }), /no Contact/);
   fails(facts({ securityTxt: securityTxt(undefined, "Expires: 2027-01-01T00:00:00Z\n") }), /exactly one Expires/);
+});
+
+test("GitHub Pages takeover rules", () => {
+  const pages = (/** @type {Partial<import("./domain-check.mjs").PagesFacts>} */ change) => facts({ pages: { ...PAGES, ...change } });
+  const site = (/** @type {Partial<import("./domain-check.mjs").PagesSite>} */ change) => pages({ site: { ...PAGES.site, status: "built", cname: "example.test", ...change } });
+  assert.equal(challengeName("Owner", "example.test"), "_github-pages-challenge-owner.example.test");
+  // Verification is what stops another GitHub account attaching the domain to its own site.
+  fails(site({ protected_domain_state: null }), /example\.test is not verified on Owner's GitHub account/);
+  fails(site({ protected_domain_state: "unverified" }), /not verified on Owner's GitHub account \(state unverified\)/);
+  fails(site({ pending_domain_unverified_at: "2026-12-20T00:00:00Z" }), /will unverify example\.test at 2026-12-20/);
+  fails(site({ cname: null }), /serves no custom domain, not example\.test/);
+  fails(site({ https_enforced: false }), /does not enforce HTTPS/);
+  fails(site({ status: "errored" }), /last Pages build errored/);
+  assert.deepEqual(evaluate(site({ status: "building" })), []);
+  fails(pages({ api: 404, site: undefined }), /Pages API answered 404/);
+  fails(pages({ api: 0, site: undefined }), /no GITHUB_TOKEN/);
+  fails(pages({ challenge: [] }), /_github-pages-challenge-owner\.example\.test has 0 TXT records/);
+  fails(pages({ challenge: ["a", "b"] }), /has 2 TXT records/);
+  fails(pages({ challengeAd: false }), /challenge-owner\.example\.test answer is not DNSSEC-authenticated/);
+  // An extra address sends some visitors to a server GitHub does not run.
+  fails(pages({ apex: [...GITHUB_A, "203.0.113.9"] }), /A records are .*203\.0\.113\.9, not exactly owner\.github\.io's/);
+  fails(pages({ apex: [] }), /A records are missing/);
+  fails(pages({ githubA: [] }), /owner\.github\.io resolves to no address/);
+  fails(pages({ apexV6: ["2001:db8::9"] }), /AAAA records 2001:db8::9 are not exactly owner\.github\.io's/);
+  assert.deepEqual(evaluate(pages({ apexV6: GITHUB_AAAA })), []);
+  fails(pages({ www: ["someone-else.github.io."] }), /www\.example\.test is a CNAME to someone-else\.github\.io\., not to owner\.github\.io\./);
+  fails(pages({ www: [] }), /www\.example\.test is not a CNAME/);
+  assert.deepEqual(evaluate(pages({ www: ["Owner.github.io."] })), []);
+  fails(pages({ wildcard: ["185.199.108.153"] }), /wildcard record/);
 });

@@ -82,10 +82,11 @@ jobs:
           echo "production does not serve $GITHUB_SHA" >&2
           exit 1
 
-  # CAA, certificate, DNSSEC, HTTPS redirect and record, and error-report origins on the live domain; also runs daily.
+  # CAA, certificate, DNSSEC, HTTPS redirect and record, error-report origins, security.txt and GitHub Pages binding on the live domain; also runs daily.
   domain:
     name: Check the live domain
     needs: deploy
     permissions:
       contents: read
+      pages: read
     uses: ./.github/workflows/domain.yml

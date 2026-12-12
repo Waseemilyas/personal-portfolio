@@ -4,7 +4,10 @@ name: Domain check
 # and is not near expiry, DNSSEC validates, http:// redirects to https://, the apex's
 # signed HTTPS record sends browsers straight to https://, Sentry
 # accepts error events from the site's origin but refuses them from any other website,
-# and /.well-known/security.txt is published and not about to expire.
+# /.well-known/security.txt is published and not about to expire, and no other GitHub
+# account can take the domain over: GitHub's Pages API shows it bound to this repository
+# and verified on the owner's account, the challenge TXT record stays published, the apex
+# and www point only at GitHub Pages, and the zone has no wildcard record.
 # Runs after every release (deploy.yml) and daily, because a certificate renewal the
 # CAA blocks happens between releases.
 on:
@@ -14,6 +17,7 @@ on:
   workflow_call:
 permissions:
   contents: read
+  pages: read
 jobs:
   domain:
     name: Check the live domain
@@ -31,3 +35,5 @@ jobs:
         with:
           node-version: 26
       - run: node scripts/domain-check.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
