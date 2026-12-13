@@ -66,6 +66,14 @@ need Waseem's approval under the estate decision policy.
   `pnpm check scripts/nav-drawer.test.mjs`. The pull request's CI is the full verdict
   (`pnpm test`, build, `node scripts/site-check.mjs`); do not repeat it locally.
   `README.md` owns launch and release commands.
+- CI also runs CodeQL (security-extended queries) over every script, `.njk` template and
+  workflow, and the `ci gate` fails on any finding, any file CodeQL cannot read, or a
+  language that scanned nothing (`scripts/codeql-gate.mjs`). Nothing is uploaded and no
+  finding can be dismissed: change the code until CodeQL stops reporting it. Keep each
+  inline script plain JavaScript; build any template value outside the `<script>` and
+  write it in as one expression (`{{ value | dump | safe }}`), as
+  `src/_includes/partials/not-found-redirect.njk` does, because a template loop inside a
+  script makes the file unreadable to CodeQL.
 - Before calling a change done, run `pnpm run dev:sentry` and read `npx sentry local event list portfolio --json`.
 - Search the diff for client names and codes before committing. If the change
   touches `src/work/`, `src/_data/`, `src/about.njk`, `src/index.njk`, or
