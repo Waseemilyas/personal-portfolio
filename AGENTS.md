@@ -103,8 +103,8 @@ need Waseem's approval under the estate decision policy.
   `toggle`, or `className += "..."`; anything else stops the build, because the pruned
   page would silently lose that class's rules.
 - Workflows may use only actions from GitHub (`actions/*` and other GitHub-owned
-  actions), `pnpm/action-setup`, `gitleaks/gitleaks-action` and
-  `Automancer-Ltd/estate-checks`, each pinned to a full commit SHA. The repository's
+  actions), Waseem's own repositories, `pnpm/action-setup`, `gitleaks/gitleaks-action`
+  and `Automancer-Ltd/estate-checks`, each pinned to a full commit SHA. The repository's
   Actions settings enforce this allow-list, because GitHub runs an action's set-up
   code as soon as a workflow names it, even in a step that never runs. A run that
   names any other action fails before its first step ("is not allowed"). Prefer a
