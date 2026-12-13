@@ -102,6 +102,15 @@ need Waseem's approval under the estate decision policy.
   A script may add a class only with a literal name in `classList.add`, `replace` or
   `toggle`, or `className += "..."`; anything else stops the build, because the pruned
   page would silently lose that class's rules.
+- Workflows may use only actions from GitHub (`actions/*` and other GitHub-owned
+  actions), Waseem's own repositories, `pnpm/action-setup`, `gitleaks/gitleaks-action`
+  and `Automancer-Ltd/estate-checks`, each pinned to a full commit SHA. The repository's
+  Actions settings enforce this allow-list, because GitHub runs an action's set-up
+  code as soon as a workflow names it, even in a step that never runs. A run that
+  names any other action fails before its first step ("is not allowed"). Prefer a
+  shell step; a new owner needs the allow-list changed in the repository settings
+  first (an admin change, recorded on its task). Fork pull requests from anyone
+  outside the repository wait for a maintainer's approval before any workflow runs.
 - **Prayer-time audio files (`audio/`)**: `audio/adhan.mp3`, `audio/iftar.mp3`, and
   `audio/sehri.mp3` are intentional assets fetched over HTTP by an external Home
   Assistant automation. They are deliberately not linked anywhere on the site, but
