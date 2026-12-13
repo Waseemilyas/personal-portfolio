@@ -52,7 +52,7 @@ export function minifySiteScript(source) {
  */
 export function minifyInlineScripts(html) {
   const executable = new Set(inlineScripts(html));
-  return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)/gi, (whole, open, body, close) => {
+  return html.replace(/(<script\b[^>]*>)([\s\S]*?)(<\/script\b[^>]*>)/gi, (whole, open, body, close) => {
     if (!body.trim() || !executable.has(body) || /\btype\s*=\s*["']?speculationrules/i.test(open)) return whole;
     const { code } = minifyScript(body);
     if (code.includes("</script")) throw new Error("minify-js: minified inline script contains </script");

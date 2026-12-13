@@ -27,7 +27,7 @@ const attr = (attrs, name) => attrs.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]
  * @returns {string[]}
  */
 export function inlineScripts(html) {
-  return [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+  return [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)]
     .filter(([, attrs]) => {
       if (attr(attrs, "src")) return false;
       const type = attr(attrs, "type");
@@ -42,7 +42,7 @@ export function inlineScripts(html) {
  * @returns {string[]}
  */
 export function inlineStyles(html) {
-  return [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi)].map(([, body]) => body ?? "");
+  return [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style\b[^>]*>/gi)].map(([, body]) => body ?? "");
 }
 
 /**

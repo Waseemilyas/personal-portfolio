@@ -87,11 +87,11 @@ export function parseCaa(/** @type {string} */ data) {
 
 /** Parses one HTTPS record as resolvers print it: `1 . alpn=h2` or `1 . alpn="h2,http/1.1"`. */
 export function parseHttps(/** @type {string} */ data) {
-  const m = /^(\d+)\s+(\S+)((?:\s+[a-z0-9-]+(?:=(?:"[^"]*"|\S*))?)*)\s*$/.exec(data.trim());
+  const m = /^(\d+)\s+(\S+)((?:\s+[a-z0-9-]+(?:=(?:"[^"]*"|[^\s"]*))?)*)\s*$/.exec(data.trim());
   if (!m) throw new Error(`unreadable HTTPS record: ${data}`);
   /** @type {Map<string, string>} */
   const params = new Map();
-  for (const [, key, value = ""] of m[3].matchAll(/([a-z0-9-]+)(?:=("[^"]*"|\S*))?/g)) params.set(key, value.replace(/^"|"$/g, ""));
+  for (const [, key, value = ""] of m[3].matchAll(/([a-z0-9-]+)(?:=("[^"]*"|[^\s"]*))?/g)) params.set(key, value.replace(/^"|"$/g, ""));
   return { priority: Number(m[1]), target: m[2], params };
 }
 

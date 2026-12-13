@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   checks:
-    name: ci gate
+    name: tests and build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -71,3 +71,51 @@ jobs:
         run: pnpm build && node scripts/site-check.mjs
         env:
           SITE_REVISION: ${{ github.sha }}
+
+  # CodeQL's security-extended queries over every script, template and workflow
+  # (javascript-typescript reads the .njk templates' inline scripts too). Nothing is
+  # uploaded: scripts/codeql-gate.mjs is the verdict, so any finding, any file CodeQL
+  # cannot read, or a language that scanned nothing fails the ci gate. Runs beside
+  # the tests, so it adds little to a pull request's wait.
+  codeql:
+    name: code scanning
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: javascript-typescript, actions
+          build-mode: none
+          queries: security-extended
+      - id: analyze
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          upload: never
+          upload-database: false
+          output: ${{ runner.temp }}/codeql
+      - name: Fail on any CodeQL finding
+        run: node scripts/codeql-gate.mjs "$SARIF_DIR" js actions
+        env:
+          SARIF_DIR: ${{ steps.analyze.outputs.sarif-output }}
+
+  # The one required check on main. It passes only when both jobs above pass.
+  gate:
+    name: ci gate
+    needs: [checks, codeql]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Tests, build and code scanning all passed
+        run: |
+          echo "tests and build: $CHECKS, code scanning: $CODEQL"
+          [ "$CHECKS" = success ] && [ "$CODEQL" = success ]
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          CODEQL: ${{ needs.codeql.result }}

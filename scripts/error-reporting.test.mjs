@@ -151,7 +151,7 @@ test("error reporting sends errors and source lines without visitor browsing dat
     }
     assert.equal(sent.length, 6, "send only the six diagnostic events, with no sessions or duplicate warnings");
     assert.ok(sent.every((s) => s.url === "https://report.automancer.uk/e/waseemilyas-portfolio"), "reports go only to the capped report tunnel");
-    assert.ok(policyMeta.content.split("; ").find((rule) => rule.startsWith("connect-src "))?.split(" ").includes("https://report.automancer.uk"),
+    assert.ok(policyMeta.content.split("; ").find((rule) => rule.startsWith("connect-src "))?.split(" ").some((source) => source === "https://report.automancer.uk"),
       "the policy allows only the configured report tunnel origin");
     assert.ok(sent.every((s) => s.referrerPolicy === "no-referrer"), "omit the transport referrer too");
     assert.deepEqual(first.request, { url: `${site}/404.html` });

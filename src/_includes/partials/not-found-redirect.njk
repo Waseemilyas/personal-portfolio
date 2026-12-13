@@ -5,7 +5,13 @@
     before the not-found page downloads its fonts and script or paints. The list is
     the same collections as the page index and the sitemap. The normalised address is
     left on <html data-asked> for setupNotFound in site.js, which offers the closest
-    page when nothing matches exactly. #}
+    page when nothing matches exactly. The list is built before the script and
+    written as one JSON value, so the script stays plain JavaScript that code
+    scanning can parse (a template loop inside it cannot be). #}
+{%- set pages = [] -%}
+{%- for item in site.nav %}{% set _ = pages.push(item.url) %}{% endfor -%}
+{%- for cs in collections.casestudies %}{% set _ = pages.push(cs.url) %}{% endfor -%}
+{%- for note in collections.notes %}{% set _ = pages.push(note.url) %}{% endfor %}
 <script>
   (function (pages) {
     var p = location.pathname;
@@ -20,9 +26,5 @@
     if (p.charAt(p.length - 1) !== "/") p += "/";
     document.documentElement.setAttribute("data-asked", p);
     if (p !== location.pathname && pages.indexOf(p) !== -1) location.replace(p + location.search + location.hash);
-  })([
-    {%- for item in site.nav %}"{{ item.url }}", {% endfor -%}
-    {%- for cs in collections.casestudies %}"{{ cs.url }}", {% endfor -%}
-    {%- for note in collections.notes %}"{{ note.url }}", {% endfor -%}
-  ]);
+  })({{ pages | dump | safe }});
 </script>

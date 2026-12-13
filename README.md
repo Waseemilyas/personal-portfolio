@@ -31,7 +31,9 @@ pnpm check scripts/nav-drawer.test.mjs      # plus only this named owner test
 ```
 
 CI runs `pnpm test`, a production build and `node scripts/site-check.mjs` once on
-the pull request. The rendered checker covers page headings, metadata, links,
+the pull request, and beside them CodeQL's security-extended queries over every
+script, template and workflow; any CodeQL finding fails the `ci gate`
+(`scripts/codeql-gate.mjs`). The rendered checker covers page headings, metadata, links,
 JSON-LD, draft exclusion, sitemap/feed parity, revision bytes, OG image headers,
 rendered-output privacy guardrails and the public file inventory.
 Image pixels are not decoded. `scripts/content-guard.mjs` scans tracked repository
