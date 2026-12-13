@@ -1,0 +1,17 @@
+name: Actions allow-list probe (t35911, temporary)
+# Temporary proof for t35911, removed before the pull request. The step never runs
+# (if: false); the job only shows whether GitHub lets an off-list action into a run.
+on:
+  push:
+    branches: [task/t35911]
+permissions: {}
+concurrency:
+  group: allowlist-probe
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "job started"
+      - if: false
+        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
