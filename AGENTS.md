@@ -66,6 +66,7 @@ need Waseem's approval under the estate decision policy.
   `pnpm check scripts/nav-drawer.test.mjs`. The pull request's CI is the full verdict
   (`pnpm test`, build, `node scripts/site-check.mjs`); do not repeat it locally.
   `README.md` owns launch and release commands.
+- Before calling a change done, run `pnpm run dev:sentry` and read `npx sentry local event list portfolio --json`.
 - Search the diff for client names and codes before committing. If the change
   touches `src/work/`, `src/_data/`, `src/about.njk`, `src/index.njk`, or
   `src/lab.njk`, re-read section 1 first.

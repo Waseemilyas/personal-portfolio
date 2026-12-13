@@ -19,6 +19,7 @@ GitHub Pages. Live domain: <https://waseemilyas.uk>.
 ```bash
 pnpm install --frozen-lockfile
 pnpm run serve     # local dev server with live reload, on localhost only
+pnpm run dev:sentry  # the same, with browser errors sent to Sentry Local (session "portfolio")
 pnpm run build     # static build → _site/
 ```
 
