@@ -25,8 +25,24 @@ if (actual !== SDK_SHA384) {
 
 // The public key is deliberately a placeholder. The shared report tunnel owns the
 // real project key and enforces its per-network, per-app and estate caps.
-const dsn = "https://00000000000000000000000000000000@report.automancer.uk/0";
-const tunnel = "https://report.automancer.uk/e/waseemilyas-portfolio";
+let dsn = "https://00000000000000000000000000000000@report.automancer.uk/0";
+let tunnel = "https://report.automancer.uk/e/waseemilyas-portfolio";
+
+// Development only: `pnpm run dev:sentry` (sentry local run) sets SENTRY_SPOTLIGHT to
+// its local receiver. Reports then go there and nowhere else. The pinned SDK bundle
+// has no spotlightBrowserIntegration, so the receiver URL becomes the tunnel, as
+// Sentry documents for Workers. Unset (every real build), nothing here changes.
+const spotlight = process.env.SENTRY_SPOTLIGHT;
+if (spotlight) {
+  const receiver = URL.parse(spotlight);
+  const loopback = receiver && /^https?:$/.test(receiver.protocol) &&
+    (receiver.hostname === "localhost" || receiver.hostname === "[::1]" || receiver.hostname.startsWith("127."));
+  if (!receiver || !loopback) {
+    throw new Error("SENTRY_SPOTLIGHT must be the URL of a receiver on this machine (run pnpm run dev:sentry)");
+  }
+  dsn = "https://local@localhost/0";
+  tunnel = receiver.href;
+}
 
 let sentrySdkUrl = "";
 let sentrySdkIntegrity = "";
