@@ -1,5 +1,10 @@
 # Release notes
 
+## v2026.12.14.2 — 14 December 2026
+
+Checking a share card now catches a picture that no longer matches its page, and build checks avoid reusing another note’s picture.
+
+
 ## v2026.11.29.1 — 29 November 2026
 
 This release improves how the site checks and reports whether it is available.
