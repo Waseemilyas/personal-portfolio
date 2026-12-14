@@ -65,8 +65,13 @@ test("a normal build creates and refreshes share cards without publishing drafts
     const probe = built().filter((line) => line.includes("build-probe") || line.includes("share card"));
     assert.deepEqual(probe, [], `a freshly built card must match its page\n${buildLog}`);
     const saved = readFileSync(image);
-    writeFileSync(image, before);
-    const stale = built();
+    const swapped = join(root, "previous-card.png");
+    writeFileSync(swapped, before);
+    const staleCard = () => {
+      writeFileSync(image, readFileSync(swapped));
+      return built();
+    };
+    const stale = staleCard();
     assert.ok(stale.some((line) => line.includes("notes/build-probe") && line.includes("picture no longer matches")),
       `a leftover picture must fail while the page stays: ${stale.join("\n")}`);
     assert.ok(existsSync(join(output, "index.html")), "a stale card must not remove the other pages");
