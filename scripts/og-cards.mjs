@@ -385,15 +385,8 @@ const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const cardKey = (card) => createHash("sha256").update(RENDERER)
   .update([card.label, card.title, card.subtitle].join("\n")).digest("hex").slice(0, 32);
 
-/** @type {Map<string, CardText>} card page HTML to the words it shows */
-const drawn = new Map();
-
-/** The cache file for a card page this build drew. @param {string} html */
-const cachedCard = (html) => {
-  const card = drawn.get(html);
-  if (!card) throw new Error("a share card was cached before its text was recorded");
-  return join(CARD_CACHE, `${cardKey(card)}.png`);
-};
+/** The cache file for a card's words. @param {CardText} card */
+const cachedCard = (card) => join(CARD_CACHE, `${cardKey(card)}.png`);
 
 /** True when the file is a 1200 × 630 PNG. @param {string} file */
 function isCard(file) {
@@ -423,9 +416,9 @@ export function keptCard(card, cache = CARD_CACHE) {
   }
 }
 
-/** Copy the cached card for this page to target; false when none is kept. @param {string} html @param {string} target */
-function reuse(html, target) {
-  const file = cachedCard(html);
+/** Copy the cached card for these words to target; false when none is kept. @param {CardText} card @param {string} target */
+function reuse(card, target) {
+  const file = cachedCard(card);
   if (!isCard(file)) return false;
   copyFileSync(file, target);
   const now = new Date();
@@ -450,16 +443,18 @@ function pruneCache() {
  * }} config
  */
 export function addShareCards(config) {
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, CardText>} image path to the words its picture shows */
   const cards = new Map();
   // Watch builds leave unchanged images alone; a fresh build copies them from CARD_CACHE.
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, string>} image path to the cache name of the words last drawn */
   const rendered = new Map();
   config.on("eleventy.before", () => {
     cards.clear();
-    const home = cardHtml(DEFAULT_CARD);
-    drawn.set(home, { label: DEFAULT_CARD.label, title: DEFAULT_CARD.title.replace(/<[^>]+>/g, ""), subtitle: "Automancer — AI & automation for small businesses" });
-    cards.set("/assets/img/og-card.png", home);
+    cards.set("/assets/img/og-card.png", {
+      label: DEFAULT_CARD.label,
+      title: "Technologist who designs, builds, teaches, and <em>automates.</em>",
+      subtitle: "Automancer \u2014 AI &amp; automation for small businesses",
+    });
   });
   config.addTransform("share-card", function (content) {
     if (!this.page.outputPath || !this.page.outputPath.endsWith(".html")) return content;
@@ -468,9 +463,7 @@ export function addShareCards(config) {
     const text = readCard(doc, this.page.url);
     if (!text.title) throw new Error(`${this.page.url} has no <h1> to put on its card`);
     const image = cardImage(this.page.url);
-    const html = cardHtml({ label: esc(text.label), title: esc(text.title), subtitle: esc(text.subtitle) });
-    drawn.set(html, text);
-    cards.set(image, html);
+    cards.set(image, text);
     const canonical = canonicalOf(doc);
     if (!canonical) throw new Error(`${this.page.url} has no canonical URL`);
     const url = new URL(image, canonical).href;
@@ -479,13 +472,16 @@ export function addShareCards(config) {
       (_match, start, alt, end) => `${start}${esc(alt ? cardAlt(text) : url)}${end}`);
   });
   return async (/** @type {string} */ output, /** @type {boolean} */ complete) => {
-    const changed = [...cards].filter(([image, html]) => rendered.get(image) !== html || !existsSync(join(output, image)));
+    const page = (/** @type {CardText} */ card, /** @type {string} */ image) => image === "/assets/img/og-card.png"
+      ? cardHtml(DEFAULT_CARD)
+      : cardHtml({ label: esc(card.label), title: esc(card.title), subtitle: esc(card.subtitle) });
+    const changed = [...cards].filter(([image, card]) => rendered.get(image) !== cardKey(card) || !existsSync(join(output, image)));
     const cardDir = join(output, "assets/img/og");
     mkdirSync(cardDir, { recursive: true });
-    const missing = changed.filter(([image, html]) => !reuse(html, join(output, image)));
+    const missing = changed.filter(([image, card]) => !reuse(card, join(output, image)));
     const timing = { start: 0, draw: 0, first: 0, squeeze: 0 };
     if (missing.length) {
-      const shots = await render(missing.map(([, html]) => html), timing);
+      const shots = await render(missing.map(([image, card]) => page(card, image)), timing);
       const targets = missing.map(([image]) => join(output, image));
       shots.forEach((png, i) => writeFileSync(targets[i], png));
       const squeezing = performance.now();
@@ -493,10 +489,10 @@ export function addShareCards(config) {
       timing.squeeze = performance.now() - squeezing;
       if (squeezed) {
         mkdirSync(CARD_CACHE, { recursive: true });
-        missing.forEach(([, html], i) => copyFileSync(targets[i], cachedCard(html)));
+        missing.forEach(([, card], i) => copyFileSync(targets[i], cachedCard(card)));
       }
     }
-    for (const [image, html] of changed) rendered.set(image, html);
+    for (const [image, card] of changed) rendered.set(image, cardKey(card));
     if (complete) {
       pruneCache();
       for (const file of readdirSync(cardDir)) {
