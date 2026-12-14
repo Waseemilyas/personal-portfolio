@@ -350,8 +350,9 @@ Watch builds reuse unchanged cards; changed text redraws the image. Drafts never
 enter that path, and a full rebuild removes cards for deleted or drafted articles.
 Every page names its card's text in `og:image:alt`. Notes are
 `og:type` article with `article:published_time` and a `BlogPosting` JSON-LD block.
-The rendered checker fails a note or case study whose card is missing or whose alt
-text no longer matches the page, so a retitled note cannot ship a stale preview.
+The rendered checker fails a note or case study whose card is missing, whose alt
+text no longer matches the page, or whose picture is not the card this build drew
+for that page, so a retitled or leftover preview cannot ship.
 
 The unlinked prayer-time audio files remain intentional HTTP assets. Browser
 verification checks that they are served, without playback or touching the external

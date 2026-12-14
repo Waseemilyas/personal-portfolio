@@ -9,6 +9,7 @@
       "allowForKnownSafeCalls": [{ "from": "package", "name": ["test", "describe", "it", "suite"], "package": "node:test" }]
     }],
     "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": false }],
     "typescript/await-thenable": "error",
     "typescript/no-deprecated": "error",
     "typescript/no-unnecessary-type-assertion": "error",

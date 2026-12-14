@@ -125,12 +125,16 @@ updates version and hashes together. Without Pillow a local build leaves larger,
 full-colour PNGs. All images stay in `_site/`, alongside the HTML they describe.
 
 Finished cards are also kept in `node_modules/.cache/share-cards/`. Each is named by a hash of
-everything that decides its pixels: the card's text, styles and fonts, the layout script and
-the compression. On GitHub Actions the pin is part of the cache key, so a browser
-upgrade redraws the cards. A build copies a kept card without fetching or starting
-Chromium. The Pages build restores this folder from earlier main builds and saves
-it again. CI restores it too. The share-card test keeps its own folder, so it
-always exercises a fresh render. Delete the folder to force fresh cards.
+the words the picture shows (its label, title and subtitle), the layout script and the
+compression. The card page also inlines the fonts, so the name is not taken from that page:
+a second read of the fonts would miss the card just drawn. On GitHub Actions the pinned
+browser is part of the cache key, so a browser upgrade redraws the cards. A build copies a
+kept card without fetching or starting Chromium. `node scripts/site-check.mjs`, which the
+build's CI runs, refuses a note or case study whose picture is not the card kept for its
+words, and a missing card, while leaving every other page in place. The Pages build restores
+this folder from earlier main builds and saves it again. CI restores it too. The share-card
+test keeps its own folder, so it always exercises a fresh render. Delete the folder to force
+fresh cards.
 
 ## Deployment
 
