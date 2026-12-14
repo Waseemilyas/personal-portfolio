@@ -369,7 +369,10 @@ function squeeze(files) {
 // build restore this folder so they only fetch and start Chromium to draw new cards.
 // Only compressed cards are kept, so a machine without Pillow
 // never hands a full-colour card to one with it. Cards unused for 30 days are removed.
-export const CARD_CACHE = process.env.SHARE_CARD_CACHE || "node_modules/.cache/share-cards";
+export const CARD_CACHE = "node_modules/.cache/share-cards";
+
+/** The folder this build keeps cards in. Read at use, so a test can point it elsewhere. */
+const cardCache = () => process.env.SHARE_CARD_CACHE || CARD_CACHE;
 const RENDERER = createHash("sha256")
   .update(`1200x630 srgb\n${FIT_TITLE}\n${QUANTIZE}`)
   .update(HOSTED_CHROME ? readFileSync(HOSTED_CHROME) : "")
@@ -386,7 +389,7 @@ const cardKey = (card) => createHash("sha256").update(RENDERER)
   .update([card.label, card.title, card.subtitle].join("\n")).digest("hex").slice(0, 32);
 
 /** The cache file for a card's words. @param {CardText} card */
-const cachedCard = (card) => join(CARD_CACHE, `${cardKey(card)}.png`);
+const cachedCard = (card) => join(cardCache(), `${cardKey(card)}.png`);
 
 /** True when the file is a 1200 × 630 PNG. @param {string} file */
 function isCard(file) {
@@ -428,9 +431,10 @@ function reuse(card, target) {
 
 /** Remove kept cards that no build has used for KEEP_MS. */
 function pruneCache() {
-  if (!existsSync(CARD_CACHE)) return;
-  for (const file of readdirSync(CARD_CACHE)) {
-    const path = join(CARD_CACHE, file);
+  const cache = cardCache();
+  if (!existsSync(cache)) return;
+  for (const file of readdirSync(cache)) {
+    const path = join(cache, file);
     if (Date.now() - statSync(path).mtimeMs > KEEP_MS) unlinkSync(path);
   }
 }
@@ -488,7 +492,7 @@ export function addShareCards(config) {
       const squeezed = squeeze(targets);
       timing.squeeze = performance.now() - squeezing;
       if (squeezed) {
-        mkdirSync(CARD_CACHE, { recursive: true });
+        mkdirSync(cardCache(), { recursive: true });
         missing.forEach(([, card], i) => copyFileSync(targets[i], cachedCard(card)));
       }
     }
