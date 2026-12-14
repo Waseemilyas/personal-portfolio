@@ -64,9 +64,7 @@ test("a normal build creates and refreshes share cards without publishing drafts
     assert.notDeepEqual(readFileSync(image), before, "retitling must refresh image pixels as well as metadata");
     const probe = built().filter((line) => line.includes("build-probe") || line.includes("share card"));
     assert.deepEqual(probe, [], `a freshly built card must match its page\n${buildLog}`);
-    const kept = join(root, "kept-card.png");
     const swapped = join(root, "previous-card.png");
-    writeFileSync(kept, readFileSync(image));
     writeFileSync(swapped, before);
     const staleCard = () => {
       writeFileSync(image, readFileSync(swapped));
@@ -76,7 +74,7 @@ test("a normal build creates and refreshes share cards without publishing drafts
     assert.ok(stale.some((line) => line.includes("notes/build-probe") && line.includes("picture no longer matches")),
       `a leftover picture must fail while the page stays: ${stale.join("\n")}`);
     assert.ok(existsSync(join(output, "index.html")), "a stale card must not remove the other pages");
-    writeFileSync(image, readFileSync(kept));
+    build();
 
     const withdrawnPage = join(output, "notes/withdrawn-probe/index.html");
     const withdrawnCard = join(output, "assets/img/og/notes-withdrawn-probe.png");
