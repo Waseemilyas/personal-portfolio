@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { JSDOM } from "jsdom";
 import { scriptIntegrity } from "./csp.mjs";
+import { runSiteChecks } from "./site-check.mjs";
 
 test("a normal build creates and refreshes share cards without publishing drafts", { timeout: 300_000 }, () => {
   const root = mkdtempSync(join(tmpdir(), "portfolio-cards-"));
@@ -15,9 +16,16 @@ test("a normal build creates and refreshes share cards without publishing drafts
   const note = join(input, "notes/posts/build-probe.md");
   const command = resolve("node_modules/@11ty/eleventy/cmd.cjs");
   const config = resolve("eleventy.config.js");
+  const cardCache = join(root, "share-cards");
   let buildLog = "";
+  const built = () => runSiteChecks({
+    revision: "a".repeat(40), siteDir: output, postsDir: join(input, "notes/posts"),
+    siteUrl: "https://waseemilyas.uk", cardCache,
+  });
   const build = (...args) => {
-    const run = spawnSync(process.execPath, [command, `--config=${config}`, ...args], { cwd: root, env: { ...process.env, SITE_REVISION: "a".repeat(40) }, encoding: "utf8", timeout: 120_000 });
+    const run = spawnSync(process.execPath, [command, `--config=${config}`, ...args], {
+      cwd: root, env: { ...process.env, SITE_REVISION: "a".repeat(40), SHARE_CARD_CACHE: cardCache }, encoding: "utf8", timeout: 120_000,
+    });
     buildLog = run.stdout + run.stderr;
     assert.equal(run.status, 0, buildLog);
   };
@@ -54,6 +62,15 @@ test("a normal build creates and refreshes share cards without publishing drafts
     assert.equal(doc.querySelector('meta[name="twitter:image:alt"]').content, doc.querySelector('meta[property="og:image:alt"]').content);
     assert.ok(doc.querySelector('meta[property="og:image"]').content.endsWith("/assets/img/og/notes-build-probe.png"));
     assert.notDeepEqual(readFileSync(image), before, "retitling must refresh image pixels as well as metadata");
+    const probe = built().filter((line) => line.includes("build-probe") || line.includes("share card"));
+    assert.deepEqual(probe, [], `a freshly built card must match its page\n${buildLog}`);
+    const saved = readFileSync(image);
+    writeFileSync(image, before);
+    const stale = built();
+    assert.ok(stale.some((line) => line.includes("notes/build-probe") && line.includes("picture no longer matches")),
+      `a leftover picture must fail while the page stays: ${stale.join("\n")}`);
+    assert.ok(existsSync(join(output, "index.html")), "a stale card must not remove the other pages");
+    writeFileSync(image, saved);
 
     const withdrawnPage = join(output, "notes/withdrawn-probe/index.html");
     const withdrawnCard = join(output, "assets/img/og/notes-withdrawn-probe.png");

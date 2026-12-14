@@ -13,7 +13,8 @@
 //   text        no TODO/FIXME/lorem/[object Object]; no empty <h1-h3> or <p>
 //   og-image    the og:image PNG header reports 1200x630, matching og:image:width/height
 //   social      every page has og:image:alt; each note and case study shares its own card
-//               (scripts/og-cards.mjs) whose text still matches the page; notes are
+//               (scripts/og-cards.mjs) whose text and, once this build has drawn the card,
+//               whose PNG bytes still match the page; notes are
 //               og:type article with a BlogPosting block whose headline is the <h1>
 //   xml         sitemap.xml (urlset) and notes/feed.xml (Atom) parse as XML with the right root
 //   sitemap     built pages and sitemap URLs match both ways (404.html is not listed)
@@ -41,7 +42,7 @@ import { JSDOM } from "jsdom";
 import { BINARY_EXTENSIONS, checkContent } from "./content-guard.mjs";
 import { inlineScripts, inlineStyles, scriptHash, scriptIntegrity, trustedTypePolicies } from "./csp.mjs";
 import { siteScriptFile } from "./minify-js.mjs";
-import { cardAlt, cardImage, cardText } from "./og-cards.mjs";
+import { cardAlt, cardImage, cardText, keptCard } from "./og-cards.mjs";
 import { publicAssets } from "./public-assets.mjs";
 import { revision as buildRevision } from "./revision.mjs";
 import { PATH as SECURITY_TXT, securityTxtProblems } from "./security-txt.mjs";
@@ -79,6 +80,7 @@ const parseXml = (xml) => new JSDOM(xml, { contentType: "application/xml" }).win
  * @param {string} [options.siteDir]
  * @param {string} [options.postsDir]
  * @param {string} [options.siteUrl]
+ * @param {string} [options.cardCache] the folder of cards this build drew; omit it to check size and text only
  * @returns {string[]} one line per violation, "check: file: message"
  */
 export function runSiteChecks({
@@ -86,6 +88,7 @@ export function runSiteChecks({
   siteDir = "_site",
   postsDir = "src/notes/posts",
   siteUrl = "https://waseemilyas.uk",
+  cardCache,
 }) {
   /** @type {string[]} */
   const failures = [];
@@ -274,25 +277,31 @@ export function runSiteChecks({
     }
     if (metaContent('meta[name="referrer"]').length !== 1) bad("csp", "expected exactly one referrer meta");
 
+    const alt = metaContent('meta[property="og:image:alt"]');
+    if (alt.length !== 1 || !alt[0]) bad("social", "expected exactly one non-empty og:image:alt");
+    const card = cardText(html, pagePath);
     const ogImage = metaContent('meta[property="og:image"]')[0];
-    if (ogImage?.startsWith(`${siteUrl}/`) && exists(ogImage.slice(siteUrl.length + 1))) {
-      const size = pngSize(readFileSync(join(siteDir, ogImage.slice(siteUrl.length + 1))));
+    const own = card ? cardImage(pagePath) : null;
+    if (own) expectedFiles.add(own.slice(1));
+    const imagePath = ogImage?.startsWith(`${siteUrl}/`) ? ogImage.slice(siteUrl.length + 1) : "";
+    if (!imagePath || !exists(imagePath)) {
+      bad(own ? "social" : "og-image", own
+        ? "its share card is missing or no longer matches the page: run pnpm build"
+        : "og:image is not a built file of this site");
+    } else {
+      const published = readFileSync(join(siteDir, imagePath));
+      const size = pngSize(published);
       const declared = ["width", "height"].map((d) => Number(metaContent(`meta[property="og:image:${d}"]`)[0]));
       if (size?.width !== OG_SIZE.width || size?.height !== OG_SIZE.height || declared[0] !== size.width || declared[1] !== size.height) {
         bad("og-image", `PNG must be ${OG_SIZE.width}x${OG_SIZE.height} and match og:image:width/height`);
       }
-    } else {
-      bad("og-image", "og:image is not a built file of this site");
-    }
-
-    const alt = metaContent('meta[property="og:image:alt"]');
-    if (alt.length !== 1 || !alt[0]) bad("social", "expected exactly one non-empty og:image:alt");
-    const card = cardText(html, pagePath);
-    if (card) {
-      const image = cardImage(pagePath);
-      expectedFiles.add(image.slice(1));
-      if (ogImage !== siteUrl + image || alt[0] !== cardAlt(card)) {
+      if (card && (ogImage !== siteUrl + cardImage(pagePath) || alt[0] !== cardAlt(card))) {
         bad("social", "its share card is missing or no longer matches the page: run pnpm build");
+      } else if (card && cardCache !== undefined) {
+        const kept = keptCard(card, cardCache);
+        if (!kept || !published.equals(kept)) {
+          bad("social", "its share card's picture no longer matches the page: run pnpm build");
+        }
       }
     }
     if (/^\/notes\/[^/]+\/$/.test(pagePath)) {
@@ -372,6 +381,7 @@ function main() {
     siteDir: flag("--site-dir"),
     postsDir: flag("--posts-dir"),
     siteUrl: flag("--site-url"),
+    cardCache: flag("--card-cache") ?? "node_modules/.cache/share-cards",
   });
   if (failures.length) {
     console.error(`site-check: FAILED, ${failures.length} violation(s)\n\n${failures.map((f) => `  ${f}`).join("\n")}`);

@@ -362,21 +362,38 @@ function squeeze(files) {
   return run.status === 0;
 }
 
-// Finished cards are kept by a hash of everything that decides their pixels: the card
-// page (its text, styles and inlined fonts), the title-fitting script, the screenshot
-// size, the compression and the pinned browser on GitHub Actions. CI and the Pages
+// Finished cards are kept by a hash of the words the picture shows, the title-fitting
+// script, the screenshot size, the compression and the pinned browser on GitHub Actions.
+// The name is not taken from the card page, which also inlines the fonts: rebuilding that
+// page to look the card up would miss it. CI and the Pages
 // build restore this folder so they only fetch and start Chromium to draw new cards.
 // Only compressed cards are kept, so a machine without Pillow
 // never hands a full-colour card to one with it. Cards unused for 30 days are removed.
-export const CARD_CACHE = "node_modules/.cache/share-cards";
+export const CARD_CACHE = process.env.SHARE_CARD_CACHE || "node_modules/.cache/share-cards";
 const RENDERER = createHash("sha256")
   .update(`1200x630 srgb\n${FIT_TITLE}\n${QUANTIZE}`)
   .update(HOSTED_CHROME ? readFileSync(HOSTED_CHROME) : "")
   .digest("hex");
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** The cache file for a card page. @param {string} html */
-const cachedCard = (html) => join(CARD_CACHE, `${createHash("sha256").update(RENDERER).update(html).digest("hex").slice(0, 32)}.png`);
+/**
+ * The cache name for a card: the renderer, then only the words the picture shows.
+ * The card page also inlines the fonts, so hashing that page would miss a card
+ * whenever the lookup rebuilt it from a different font read.
+ * @param {CardText} card
+ */
+const cardKey = (card) => createHash("sha256").update(RENDERER)
+  .update([card.label, card.title, card.subtitle].join("\n")).digest("hex").slice(0, 32);
+
+/** @type {Map<string, CardText>} card page HTML to the words it shows */
+const drawn = new Map();
+
+/** The cache file for a card page this build drew. @param {string} html */
+const cachedCard = (html) => {
+  const card = drawn.get(html);
+  if (!card) throw new Error("a share card was cached before its text was recorded");
+  return join(CARD_CACHE, `${cardKey(card)}.png`);
+};
 
 /** True when the file is a 1200 × 630 PNG. @param {string} file */
 function isCard(file) {
@@ -385,6 +402,24 @@ function isCard(file) {
     return png.length > 24 && png.toString("latin1", 1, 4) === "PNG" && png.readUInt32BE(16) === 1200 && png.readUInt32BE(20) === 630;
   } catch {
     return false;
+  }
+}
+
+/**
+ * The PNG this build keeps for the card, or null when none was drawn and compressed.
+ * A page that names this card must publish these exact bytes: the cache is the only
+ * copy of the picture the page's text produces, so a swapped or leftover file cannot
+ * pass as that card.
+ * @param {{label: string, title: string, subtitle: string, footer?: string}} card
+ * @returns {Buffer | null}
+ */
+export function keptCard(card, cache = CARD_CACHE) {
+  const file = join(cache, `${cardKey(card)}.png`);
+  try {
+    const png = readFileSync(file);
+    return png.length > 24 && png.toString("latin1", 1, 4) === "PNG" && png.readUInt32BE(16) === 1200 && png.readUInt32BE(20) === 630 ? png : null;
+  } catch {
+    return null;
   }
 }
 
@@ -422,7 +457,9 @@ export function addShareCards(config) {
   const rendered = new Map();
   config.on("eleventy.before", () => {
     cards.clear();
-    cards.set("/assets/img/og-card.png", cardHtml(DEFAULT_CARD));
+    const home = cardHtml(DEFAULT_CARD);
+    drawn.set(home, { label: DEFAULT_CARD.label, title: DEFAULT_CARD.title.replace(/<[^>]+>/g, ""), subtitle: "Automancer — AI & automation for small businesses" });
+    cards.set("/assets/img/og-card.png", home);
   });
   config.addTransform("share-card", function (content) {
     if (!this.page.outputPath || !this.page.outputPath.endsWith(".html")) return content;
@@ -431,7 +468,9 @@ export function addShareCards(config) {
     const text = readCard(doc, this.page.url);
     if (!text.title) throw new Error(`${this.page.url} has no <h1> to put on its card`);
     const image = cardImage(this.page.url);
-    cards.set(image, cardHtml({ label: esc(text.label), title: esc(text.title), subtitle: esc(text.subtitle) }));
+    const html = cardHtml({ label: esc(text.label), title: esc(text.title), subtitle: esc(text.subtitle) });
+    drawn.set(html, text);
+    cards.set(image, html);
     const canonical = canonicalOf(doc);
     if (!canonical) throw new Error(`${this.page.url} has no canonical URL`);
     const url = new URL(image, canonical).href;
