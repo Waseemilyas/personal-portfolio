@@ -6,5 +6,19 @@
   "productionRef": "main",
   "deployTrigger": "push",
   "publishGithub": true,
-  "glossary": []
+  "glossary": [],
+  "reviewedOmissions": [
+    {
+      "pattern": "^Block merges on any CodeQL security finding \\(t36656\\)$",
+      "reason": "CI and security-scanning gate only: adds the CodeQL check and fixes findings while leaving the built site byte-identical, plus a dev-only dependency bump. Visitors see no change. 5e3e3651114a, PR #204, t36656, 2026-12-16."
+    },
+    {
+      "pattern": "^Add Sentry Local dev:sentry wiring \\(t36417\\)$",
+      "reason": "Developer-only error-reporting wiring for the local dev server; real builds are byte-identical. Visitors see no change. f35b5df3ce28, PR #202, t36417, 2026-12-16."
+    },
+    {
+      "pattern": "^Document the Actions allow-list and fork-PR approval in AGENTS\\.md$",
+      "reason": "AGENTS.md contributor documentation only; nothing the site serves changes. bdafc5afac84, PR #201, 2026-12-16."
+    }
+  ]
 }
