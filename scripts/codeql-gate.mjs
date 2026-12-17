@@ -7,7 +7,11 @@
 // named language scanned no files at all, so a broken configuration cannot pass as a
 // clean result. On GitHub Actions each problem is also written as an annotation on
 // the pull request's diff. Nothing merges on a reviewer's say-so, so a finding cannot be
-// suppressed or dismissed: change the code until CodeQL no longer reports it.
+// suppressed or dismissed: change the code until CodeQL no longer reports it. The one
+// exception is CodeQL's unpinned-tag finding for Automancer's own estate-checks (and its
+// tier and disk-ready actions) at exactly @v1, which every repository follows by that tag
+// (t39853 (Waseem, 17 Dec 2026): estate-checks follows v1 everywhere). Any other tag,
+// including another estate-checks tag, still fails.
 //
 // Usage: node scripts/codeql-gate.mjs <sarif directory> <extractor>...
 //   extractor: the prefix CodeQL gives the language's diagnostics, such as js or actions.
@@ -24,6 +28,12 @@ import { pathToFileURL } from "node:url";
  * @typedef {{ runs?: Run[] }} Sarif
  * @typedef {{ file: string, line?: number, title: string, text: string }} Problem
  */
+
+/** CodeQL's message for an estate-checks step at @v1, the one unpinned tag allowed (t39853). */
+const ESTATE_V1 = /uses '(?:Automancer-Ltd\/estate-checks(?:\/tier|\/disk-ready)?)' with ref 'v1',/;
+
+/** @param {Result} result */
+export const allowed = (result) => result.ruleId === "actions/unpinned-tag" && ESTATE_V1.test(result.message?.text ?? "");
 
 /** @param {Location[] | undefined} locations */
 function where(locations) {
@@ -43,6 +53,7 @@ export function verdict(logs, extractors) {
   const scanned = new Map(extractors.map((name) => [name, 0]));
   for (const run of logs.flatMap((log) => log.runs ?? [])) {
     for (const result of run.results ?? []) {
+      if (allowed(result)) continue;
       problems.push({ ...where(result.locations), title: `CodeQL ${result.ruleId ?? "finding"}`, text: result.message?.text ?? "" });
     }
     for (const note of (run.invocations ?? []).flatMap((i) => i.toolExecutionNotifications ?? [])) {

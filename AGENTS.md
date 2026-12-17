@@ -113,7 +113,10 @@ need Waseem's approval under the estate decision policy.
   page would silently lose that class's rules.
 - Workflows may use only actions from GitHub (`actions/*` and other GitHub-owned
   actions), Waseem's own repositories, `pnpm/action-setup`, `gitleaks/gitleaks-action`
-  and `Automancer-Ltd/estate-checks`, each pinned to a full commit SHA. The repository's
+  and `Automancer-Ltd/estate-checks`, each pinned to a full commit SHA except
+  estate-checks, which follows `@v1` (t39853 (Waseem, 17 Dec 2026): estate-checks
+  follows v1 everywhere; `scripts/codeql-gate.mjs` lets CodeQL's unpinned-tag
+  finding for exactly that through). The repository's
   Actions settings enforce this allow-list, because GitHub runs an action's set-up
   code as soon as a workflow names it, even in a step that never runs. A run that
   names any other action fails before its first step ("is not allowed"). Prefer a

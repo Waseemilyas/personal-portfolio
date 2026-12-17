@@ -14,7 +14,7 @@ updates:
       # Types follow the Node major in .github/workflows (node-version).
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-  # Actions are pinned to commit SHAs; Dependabot bumps the SHA and the
+  # Actions are pinned to commit SHAs (estate-checks follows @v1, t39853); Dependabot bumps the SHA and the
   # trailing version comment, otherwise the pins rot.
   - package-ecosystem: github-actions
     directory: /

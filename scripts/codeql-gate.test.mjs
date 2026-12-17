@@ -22,6 +22,23 @@ const finding = {
   locations: [{ physicalLocation: { artifactLocation: { uri: "src/assets/js/site.js" }, region: { startLine: 7 } } }],
 };
 
+test("estate-checks at exactly v1 is the one unpinned tag allowed (t39853)", () => {
+  const unpinned = (/** @type {string} */ action, /** @type {string} */ ref) => ({
+    ruleId: "actions/unpinned-tag",
+    message: { text: `Unpinned 3rd party Action 'CI' step [Uses Step](1) uses '${action}' with ref '${ref}', not a pinned commit hash` },
+    locations: finding.locations,
+  });
+  const scan = (/** @type {object[]} */ results) => verdict([{ runs: [{ ...clean.runs[0], results }] }], ["js", "actions"]).problems.length;
+  assert.equal(scan([
+    unpinned("Automancer-Ltd/estate-checks", "v1"),
+    unpinned("Automancer-Ltd/estate-checks/tier", "v1"),
+    unpinned("Automancer-Ltd/estate-checks/disk-ready", "v1"),
+  ]), 0);
+  assert.equal(scan([unpinned("Automancer-Ltd/estate-checks", "v2")]), 1);
+  assert.equal(scan([unpinned("Automancer-Ltd/estate-checks-fork", "v1")]), 1);
+  assert.equal(scan([unpinned("someone/action", "v1")]), 1);
+});
+
 test("a clean scan of every named language passes", () => {
   const { problems, scanned } = verdict([clean], ["js", "actions"]);
   assert.deepEqual(problems, []);
