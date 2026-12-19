@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="referrer" content="strict-origin">
 <script>(function(d,r){d.className+=' js';if(location.hash.length>1)d.className+=' deeplink';try{if(r&&new URL(r).origin===location.origin)d.className+=' onsite';}catch(e){}})(document.documentElement,document.referrer);</script>
 {%- if page.url == "/404.html" %}
 {% include "partials/not-found-redirect.njk" %}
@@ -251,7 +251,7 @@
   <div class="shell">
     <div>
       <div class="meta">Waseem Ilyas · Automancer · United Kingdom</div>
-      <div class="meta"><a href="{{ site.email | mailto }}">{{ site.email }}</a> · <a href="{{ site.github }}" rel="me noopener">GitHub</a></div>
+      <div class="meta"><a href="{{ site.email | mailto }}">{{ site.email }}</a> · <a href="{{ site.github }}" rel="me noopener noreferrer">GitHub</a></div>
     </div>
     <nav class="fnav" aria-label="Footer">
       {%- for item in site.nav %}

@@ -266,8 +266,11 @@ and plugins. It enforces Trusted Types: no script may pass a plain string to an 
 or script sink (`innerHTML`, `insertAdjacentHTML`, `document.write`, a script's `src`
 or text, `srcdoc`), and only the policies the page's own inline scripts create are
 allowed (`trusted-types 'none'` when there are none). The production error loader
-creates the one policy, `sdk-loader`, which accepts only the pinned SDK URL. Pages also send `strict-origin-when-cross-origin` as their referrer
-policy. The meta form cannot set `frame-ancestors`, HSTS or `X-Content-Type-Options`;
+creates the one policy, `sdk-loader`, which accepts only the pinned SDK URL. Pages use
+`strict-origin` so same-site requests carry only the origin as their referrer.
+This keeps internal arrivals recognisable without repeating the previous path
+or query, even on the 404 page. External web links use `rel="noreferrer"` so
+their destinations receive no referrer. The meta form cannot set `frame-ancestors`, HSTS or `X-Content-Type-Options`;
 those need response headers.
 
 The domain allows only Let's Encrypt, the certificate authority GitHub Pages uses, to

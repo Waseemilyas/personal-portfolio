@@ -30,7 +30,7 @@ const png = (width, height) => {
 };
 
 const page = (path, body = "<h1>Title</h1><p>Text</p>", head = "") => withPolicy(`<!doctype html><html><head>
-<meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta charset="utf-8"><meta name="referrer" content="strict-origin">
 <script>document.documentElement.className+=' js';</script><style>body{margin:0}</style>
 <meta name="description" content="d"><link rel="canonical" href="${SITE}${path}">
 <meta name="waseemilyas-revision" content="${REV}">
@@ -159,6 +159,9 @@ const bad = {
   "note not marked as an article": [(f) => (f["notes/n/index.html"] = notePage({ type: "website" })), "social"],
   "note without a BlogPosting": [(f) => (f["notes/n/index.html"] = notePage({ headline: "Something else" })), "social"],
   "email link without a subject": [(f) => (f["about/index.html"] = page("/about/", '<h1>A</h1><a href="mailto:waseem@automancer.uk">me</a>')), "contact"],
+  "local requests repeat the query": [(f) => (f["index.html"] = page("/").replace("strict-origin", "strict-origin-when-cross-origin")), "privacy"],
+  "local link overrides the policy": [(f) => (f["index.html"] = page("/", '<h1>Home</h1><a href="/about/" referrerpolicy="unsafe-url">About</a>')), "privacy"],
+  "external link sends a referrer": [(f) => (f["index.html"] = page("/", '<h1>Home</h1><a href="//outside.test/" rel="noopener">Away</a>')), "privacy"],
   "internal host URL in rendered page": [(f) => (f["about/index.html"] = page("/about/", "<h1>A</h1><p>http://internal-router:8100/status</p>")), "privacy"],
   "non-allowlisted email in rendered page": [(f) => (f["about/index.html"] = page("/about/", "<h1>A</h1><p>person@synthetic-enterprise.example</p>")), "privacy"],
   "stale revision.txt": [(f) => (f["revision.txt"] = `${"b".repeat(40)}\n`), "revision"],

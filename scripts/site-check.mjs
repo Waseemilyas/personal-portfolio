@@ -170,7 +170,12 @@ export function runSiteChecks({
     for (const el of doc.querySelectorAll("[href],[src]")) {
       const target = el.getAttribute("href") ?? el.getAttribute("src") ?? "";
       const url = new URL(target, siteUrl + pagePath);
-      if (url.origin !== origin) continue;
+      if (url.origin !== origin) {
+        if (el.matches("a, area") && /^https?:$/.test(url.protocol) && !el.matches('[rel~="noreferrer"]')) {
+          bad("privacy", "external links must use rel=noreferrer");
+        }
+        continue;
+      }
       const path = decodeURIComponent(url.pathname).slice(1);
       const found = path === "" || path.endsWith("/") ? exists(`${path}index.html`) : exists(path) || exists(`${path}/index.html`);
       if (!found) {
@@ -275,7 +280,10 @@ export function runSiteChecks({
         if (a === "style" || /^on[a-z]+$/.test(a)) bad("csp", `<${el.tagName.toLowerCase()} ${a}> would be blocked by the policy`);
       }
     }
-    if (metaContent('meta[name="referrer"]').length !== 1) bad("csp", "expected exactly one referrer meta");
+    if (once('meta[name="referrer"]') !== "strict-origin" ||
+        doc.querySelector('[referrerpolicy]:not([referrerpolicy="strict-origin"], [referrerpolicy="no-referrer"])')) {
+      bad("privacy", "use strict-origin so local requests do not repeat the visitor's path or query");
+    }
 
     const alt = metaContent('meta[property="og:image:alt"]');
     if (alt.length !== 1 || !alt[0]) bad("social", "expected exactly one non-empty og:image:alt");
