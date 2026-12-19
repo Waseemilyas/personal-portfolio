@@ -12,7 +12,7 @@ datasheet:
   - { k: "ROLE", v: "Founder &amp; practitioner" }
   - { k: "CRAFT", v: "AI-assisted automation · agentic workflows · web &amp; internal tooling" }
   - { k: "OUTCOME", v: "A working consultancy helping small businesses adopt AI &amp; automation" }
-  - { k: "LINK", v: "<a href='https://automancer.uk' rel='noopener'>automancer.uk ↗</a>" }
+  - { k: "LINK", v: "<a href='https://automancer.uk' rel='noopener noreferrer'>automancer.uk ↗</a>" }
 ---
 ## Context
 
@@ -62,4 +62,4 @@ AI-assisted automation, agentic workflows, web and internal tooling, and the jud
 
 A working consultancy that helps small businesses adopt AI and automation without the enterprise overhead.
 
-[Visit Automancer →](https://automancer.uk)
+<a href="https://automancer.uk" rel="noopener noreferrer">Visit Automancer →</a>
