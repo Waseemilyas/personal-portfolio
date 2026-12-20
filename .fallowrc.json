@@ -1,0 +1,15 @@
+{
+  "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "entry": [
+    "src/assets/css/styles.css",
+    "src/assets/js/site.js"
+  ],
+  "supportEntry": [
+    "scripts/test-setup.mjs"
+  ],
+  "duplicates": {
+    "ignore": [
+      "src/assets/css/styles.css"
+    ]
+  }
+}
