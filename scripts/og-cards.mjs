@@ -234,32 +234,57 @@ function removeProfile(profile) {
 }
 
 /**
- * Launch headless Chromium and return its DevTools ws:// address.
+ * Launch Chromium with a private DevTools pipe, not a network listener.
  * @param {string} executable @param {number} timeoutMs @param {boolean} sandbox
- * @returns {Promise<{chrome: import("node:child_process").ChildProcess, wsUrl: string, profile: string}>}
  */
 function launchChrome(executable, timeoutMs, sandbox) {
   const profile = mkdtempSync(join(tmpdir(), "og-cards-"));
-  const chrome = spawn(executable, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
+  const chrome = spawn(executable, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`,
     ...(sandbox ? [] : ["--no-sandbox"]),
-    "--no-first-run", "--hide-scrollbars", "--force-color-profile=srgb", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-  return new Promise((resolve, reject) => {
-    let log = "";
-    const fail = (/** @type {Error} */ error) => {
-      clearTimeout(timer);
-      chrome.kill();
-      const done = () => { removeProfile(profile); reject(error); };
-      if (chrome.pid && chrome.exitCode === null && chrome.signalCode === null) chrome.once("exit", done);
-      else done();
-    };
-    const timer = setTimeout(() => fail(new Error(`Chromium gave no DevTools address:\n${log}`)), timeoutMs);
-    chrome.once("error", (error) => fail(error));
-    chrome.once("exit", (code) => fail(new Error(`Chromium exited before rendering (${code}):\n${log}`)));
-    chrome.stderr?.on("data", (d) => {
-      log += d;
-      const m = log.match(/ws:\/\/\S+/);
-      if (m) { clearTimeout(timer); chrome.removeAllListeners("exit"); chrome.removeAllListeners("error"); resolve({ chrome, wsUrl: m[0], profile }); }
+    "--no-first-run", "--hide-scrollbars", "--force-color-profile=srgb", "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  const input = /** @type {import("node:stream").Writable} */ (chrome.stdio[3]);
+  const output = /** @type {import("node:stream").Readable} */ (chrome.stdio[4]);
+  let log = "";
+  let buffer = "";
+  let seq = 0;
+  /** @type {Map<number, {resolve: (v: any) => void, reject: (e: Error) => void}>} */
+  const waiting = new Map();
+  chrome.stderr?.on("data", (d) => { log += d; });
+  output.setEncoding("utf8");
+  output.on("data", (chunk) => {
+    buffer += chunk;
+    let boundary;
+    while ((boundary = buffer.indexOf("\0")) !== -1) {
+      const message = JSON.parse(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 1);
+      const pending = waiting.get(message.id);
+      if (!pending) continue;
+      waiting.delete(message.id);
+      if (message.error) pending.reject(new Error(message.error.message)); else pending.resolve(message.result);
+    }
+  });
+  const closed = () => {
+    for (const pending of waiting.values()) pending.reject(new Error(`Chromium connection closed:\n${log}`));
+    waiting.clear();
+  };
+  chrome.on("error", closed);
+  chrome.on("exit", closed);
+  input.on("error", closed);
+  /** @param {string} method @param {object} [params] @param {string} [sessionId] @param {number} [timeout] @returns {Promise<any>} */
+  const send = (method, params = {}, sessionId, timeout = 60_000) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chromium timed out: ${method}\n${log}`)); }, timeout);
+    waiting.set(id, {
+      resolve: (value) => { clearTimeout(timer); resolve(value); },
+      reject: (error) => { clearTimeout(timer); reject(error); },
     });
+    input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+  });
+  return send("Browser.getVersion", {}, undefined, timeoutMs).then(() => ({ chrome, profile, send }), async (error) => {
+    chrome.kill();
+    await new Promise((r) => (chrome.pid && chrome.exitCode === null && chrome.signalCode === null ? chrome.once("exit", r) : r(null)));
+    removeProfile(profile);
+    throw error;
   });
 }
 
@@ -293,36 +318,9 @@ async function render(pages, timing = { start: 0, draw: 0, first: 0 }) {
     }
   }
   if (!launched) throw lastError;
-  const { chrome, wsUrl, profile } = launched;
-  let socket;
+  const { chrome, profile, send } = launched;
   try {
-    const ws = socket = new WebSocket(wsUrl);
-    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     timing.start = performance.now() - began;
-    let seq = 0;
-    /** @type {Map<number, {resolve: (v: any) => void, reject: (e: Error) => void}>} */
-    const waiting = new Map();
-    ws.onclose = () => {
-      for (const w of waiting.values()) w.reject(new Error("Chromium connection closed"));
-      waiting.clear();
-    };
-    ws.onmessage = (e) => {
-      const m = JSON.parse(String(e.data));
-      const w = waiting.get(m.id);
-      if (!w) return;
-      waiting.delete(m.id);
-      if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result);
-    };
-    /** @param {string} method @param {object} [params] @param {string} [sessionId] @returns {Promise<any>} */
-    const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-      const id = ++seq;
-      const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Chromium timed out: ${method}`)); }, 60_000);
-      const finish = (/** @type {any} */ value) => { clearTimeout(timer); resolve(value); };
-      const fail = (/** @type {Error} */ error) => { clearTimeout(timer); reject(error); };
-      waiting.set(id, { resolve: finish, reject: fail });
-      ws.send(JSON.stringify({ id, method, params, sessionId }));
-    });
-
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 630, deviceScaleFactor: 1, mobile: false }, sessionId);
@@ -337,11 +335,9 @@ async function render(pages, timing = { start: 0, draw: 0, first: 0 }) {
       shots.push(Buffer.from(data, "base64"));
       if (shots.length === 1) timing.first = performance.now() - began - timing.start;
     }
-    ws.close();
     timing.draw = performance.now() - began - timing.start;
     return shots;
   } finally {
-    socket?.close();
     chrome.kill();
     await new Promise((r) => (chrome.pid && chrome.exitCode === null && chrome.signalCode === null ? chrome.once("exit", r) : r(null)));
     removeProfile(profile);
