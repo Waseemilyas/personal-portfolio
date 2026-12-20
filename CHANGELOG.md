@@ -1,5 +1,10 @@
 # Release notes
 
+## v2026.12.20.1 — 20 December 2026
+
+Links opened from the portfolio no longer pass along the current page’s address or query details.
+
+
 ## v2026.12.14.2 — 14 December 2026
 
 Checking a share card now catches a picture that no longer matches its page, and build checks avoid reusing another note’s picture.
