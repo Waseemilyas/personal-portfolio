@@ -1,5 +1,14 @@
 # Release notes
 
+## v2026.12.20.2 — 20 December 2026
+
+Portfolio cards now use a private rendering connection.
+
+Portfolio analysis now uses settings tailored to the portfolio.
+
+When you follow links from the site, the destination no longer receives the page path or query details in the referral information.
+
+
 ## v2026.12.14.2 — 14 December 2026
 
 Checking a share card now catches a picture that no longer matches its page, and build checks avoid reusing another note’s picture.
