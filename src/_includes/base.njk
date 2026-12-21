@@ -102,32 +102,56 @@
       }
     }
 
-    function minimizeReport(event) {
-      // Use the published page even when GitHub Pages serves the 404 at a visitor's URL.
-      event.request = { url: canonicalPage };
-      delete event.breadcrumbs;
-      delete event.extra; // The SDK can attach callback arguments or rejected objects.
-      if (event.exception) {
-        // Exception text, custom names and stack labels can contain visitor data.
-        // The separate CSP warnings are assembled here from browser policy fields.
-        delete event.message;
-        for (var exception of event.exception.values || []) {
-          exception.type = errorTypes.has(exception.type) ? exception.type : "Error";
-          exception.value = "Browser error";
-          if (exception.mechanism) delete exception.mechanism.data;
-          if (!exception.stacktrace) continue;
-          var frames = (exception.stacktrace.frames || []).flatMap(function (frame) {
-            var filename = sourceFile(frame.filename);
-            // The SDK's own frame for a thrown string carries the page but no line.
-            // Keep the page, so the report still says where it was thrown.
-            if (filename && !frame.lineno) return [{ filename: filename, in_app: true }];
-            return filename && frame.lineno ? [{ filename: filename, lineno: frame.lineno, colno: frame.colno, in_app: true }] : [];
-          });
-          if (frames.length) exception.stacktrace = { frames: frames };
-          else delete exception.stacktrace;
-        }
+    function publicException(exception) {
+      // Custom names, exception text, stack labels and callback arguments can be private.
+      var result = {
+        type: errorTypes.has(exception.type) ? exception.type : "Error",
+        value: "Browser error"
+      };
+      var source = exception.mechanism;
+      if (source) {
+        // Preserve how the SDK caught the error and how linked causes fit together.
+        result.mechanism = {
+          type: source.type, handled: source.handled, synthetic: source.synthetic,
+          exception_id: source.exception_id, parent_id: source.parent_id,
+          is_exception_group: source.is_exception_group, source: source.source
+        };
       }
-      return event;
+      var frames = (exception.stacktrace?.frames || []).flatMap(function (frame) {
+        var filename = sourceFile(frame.filename);
+        if (!filename) return [];
+        // A thrown string has a page but no line.
+        if (!frame.lineno) return [{ filename: filename, in_app: true }];
+        return [{ filename: filename, lineno: frame.lineno, colno: frame.colno, in_app: true }];
+      });
+      if (frames.length) result.stacktrace = { frames: frames };
+      return result;
+    }
+
+    function minimizeReport(event) {
+      // Start fresh. The SDK puts the page load's trace ID in both contexts and
+      // processing metadata, which it later copies into the envelope header.
+      var diagnostic = {
+        event_id: event.event_id,
+        timestamp: event.timestamp,
+        platform: event.platform,
+        environment: event.environment,
+        release: event.release,
+        level: event.level,
+        sdk: event.sdk,
+        tags: { site: "waseemilyas.uk", deployment: "github-pages" },
+        // Pages serves the 404 at the visitor's URL. Only send its canonical URL.
+        request: { url: canonicalPage }
+      };
+      if (event.exception) {
+        diagnostic.exception = { values: event.exception.values.map(publicException) };
+      } else if (seen.has(event.message)) {
+        // Only the policy warnings assembled below may carry text.
+        diagnostic.message = event.message;
+      } else {
+        return null;
+      }
+      return diagnostic;
     }
 
     function report(item) {
@@ -165,8 +189,6 @@
           ],
           beforeSend: minimizeReport
         });
-        Sentry.setTag("site", "waseemilyas.uk");
-        Sentry.setTag("deployment", "github-pages");
         // The SDK now catches errors itself.
         removeEventListener("error", onError);
         removeEventListener("unhandledrejection", onRejection);
