@@ -1,5 +1,10 @@
 # Release notes
 
+## v2026.12.21.1 — 21 December 2026
+
+Browser error reports no longer include shared trace IDs or visitor context.
+
+
 ## v2026.12.20.2 — 20 December 2026
 
 Portfolio cards now use a private rendering connection.
