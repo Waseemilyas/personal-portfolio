@@ -31,6 +31,9 @@ const sample = {
   stackPath: "sample-private-stack-path",
   blocked: "sample-blocked-resource-path",
   thrownString: "sample-thrown-string",
+  scope: "sample-scope-value",
+  domMessage: "sample-dom-message",
+  aggregateMessage: "sample-aggregate-message",
 };
 
 test("error reporting sends errors and source lines without visitor browsing data", { skip: skipReason }, async () => {
@@ -113,6 +116,10 @@ test("error reporting sends errors and source lines without visitor browsing dat
       `\n    at ${sample.stackLabel} (${site}${siteScript}:91:7)` +
       `\n    at wrapped (${site}/assets/js/${sample.stackPath}.js:8:2)`);
     const first = await waitFor(1);
+    // No scope data should cross the boundary, even if a later integration adds it.
+    window.Sentry.setContext("custom", { detail: sample.scope });
+    window.Sentry.setTag("custom", sample.scope);
+    window.Sentry.setUser({ id: sample.scope });
     window.history.pushState({}, "", `?${sample.history}`);
     window.console.warn(sample.console);
     window.fail("later portfolio test error", sample.exceptionName);
@@ -137,6 +144,18 @@ test("error reporting sends errors and source lines without visitor browsing dat
       colno: 7,
     }));
     const stringThrown = await waitFor(6);
+    window.dispatchEvent(Object.assign(new window.Event("unhandledrejection"), {
+      reason: new window.DOMException(sample.domMessage, "NotAllowedError"),
+    }));
+    await waitFor(7);
+    window.dispatchEvent(Object.assign(new window.Event("unhandledrejection"), {
+      reason: new window.AggregateError([new window.Error(sample.causeText)], sample.aggregateMessage),
+    }));
+    const aggregate = await waitFor(8);
+    assert.ok(aggregate.exception.values.some(({ type }) => type === "AggregateError"));
+    assert.ok(aggregate.exception.values.some(({ mechanism }) => mechanism?.parent_id === 0));
+    window.Sentry.captureMessage(sample.scope, "warning");
+    await window.Sentry.flush(1000);
 
     assert.deepEqual(reporting(), [`${site}/assets/js/${monitoring.sdkFile}`],
       "the first error loads only the pinned SDK, from this site");
@@ -146,10 +165,20 @@ test("error reporting sends errors and source lines without visitor browsing dat
     assert.match(sdkIntegrity, /^sha384-/);
     assert.ok(policyMeta.content.split("; ").find((rule) => rule.startsWith("script-src "))?.split(" ").includes(`'${sdkIntegrity}'`),
       "the policy authorises the SDK by the same integrity hash as its loader");
+    assert.equal(sent.length, 8, "only diagnostics, no sessions or duplicate warnings");
+    assert.equal(new Set(events().map((event) => event.event_id)).size, sent.length);
+    for (const { body } of sent) {
+      const [header, , event] = body.split("\n").map((line) => JSON.parse(line));
+      assert.ok(event.event_id && header.event_id === event.event_id);
+      assert.equal(header.trace, undefined, "the envelope must not link reports from one page load");
+      assert.equal(event.contexts, undefined, "omit trace and custom contexts from the event");
+      assert.deepEqual(event.tags, { site: "waseemilyas.uk", deployment: "github-pages" });
+      assert.deepEqual(event.request, { url: `${site}/404.html` });
+      assert.equal(event.release, first.release);
+    }
     for (const marker of Object.values(sample)) {
       assert.ok(sent.every(({ body }) => !body.includes(marker)), `visitor data reached the ingest: ${marker}`);
     }
-    assert.equal(sent.length, 6, "send only the six diagnostic events, with no sessions or duplicate warnings");
     assert.ok(sent.every((s) => s.url === "https://report.automancer.uk/e/waseemilyas-portfolio"), "reports go only to the capped report tunnel");
     assert.ok(policyMeta.content.split("; ").find((rule) => rule.startsWith("connect-src "))?.split(" ").some((source) => source === "https://report.automancer.uk"),
       "the policy allows only the configured report tunnel origin");

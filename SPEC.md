@@ -319,7 +319,10 @@ script publishes a matching source map that resolves those positions to the sour
 error names and stack labels are removed in the browser, including for linked
 causes and promise rejections. A thrown string has no stack of its own, so its
 report keeps the canonical page it was thrown from and no line number. Reports also omit the visitor's raw page URL,
-referrer, browsing breadcrumbs and SDK-captured callback arguments. The SDK tells
+referrer, browsing breadcrumbs and SDK-captured callback arguments. Each report
+has its own event ID. Neither the error nor its delivery envelope carries a trace
+ID linking it to other reports from that page load. Only policy warnings assembled
+by the page can send a text message. The SDK tells
 Sentry not to infer the visitor's IP address. The SDK sends
 no session reports. Each distinct policy warning includes
 the directive and a public script path or resource category. Extension and Sentry
