@@ -127,6 +127,111 @@ export function isExcludedRepoFile(relPath) {
   );
 }
 
+/** @param {string} content @param {(ruleId: string, message: string, index: number) => void} report @param {boolean} isCodeFile */
+function checkNetworkContent(content, report, isCodeFile) {
+  const pathRe =
+    /(?:^|[\s"'`<(])(\/(?:opt|home|Users|Volumes|private|root|srv|etc|var)\/[a-zA-Z0-9_.-]+|~\/(?:\.(?:agents|local|ssh|aws|gnupg|openclaw|config|kube|docker|npmrc|netrc)\b[a-zA-Z0-9_./-]*|\.[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_./-]+)|[A-Za-z]:\\[a-zA-Z0-9_.\\]+)/g;
+  for (const m of content.matchAll(pathRe)) {
+    const hit = m[1] ?? m[0];
+    report("guard/filesystem-paths", "internal filesystem path found", m.index + m[0].indexOf(hit));
+  }
+
+  const ipv4Re =
+    /(?<![A-Za-z]\/|\d\.)\b(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\b(?!\.\d)/g;
+  for (const m of content.matchAll(ipv4Re)) {
+    const after = content.slice(m.index + m[0].length, m.index + m[0].length + 6);
+    if (m[0] === "127.0.0.1" && isCodeFile && !/^:[1-9]/.test(after)) continue;
+    report("guard/network-ip", "IP address found", m.index);
+  }
+  const ipv6Re = /\b(?:f[cd][0-9a-f]{2}|fe80|2[0-9a-f]{3}):(?:[0-9a-f]{0,4}:){1,6}[0-9a-f]{1,4}\b/gi;
+  for (const m of content.matchAll(ipv6Re)) {
+    report("guard/network-ip", "IPv6 address found", m.index);
+  }
+
+  const domainRe =
+    /\b[a-zA-Z0-9.-]+\.(?:ts\.net|tailscale\.net|internal|local|lan|home\.arpa|corp|localdomain)\b/gi;
+  for (const m of content.matchAll(domainRe)) {
+    report("guard/network-domain", "internal network domain found", m.index);
+  }
+  const internalUrlRe =
+    /\b(?:https?|wss?|ssh):\/\/(?:[^\s/:@"'`<>]+@)?([a-zA-Z][a-zA-Z0-9-]*)(:\d+)?(?=[/?#"'`\s<>)]|$)/gi;
+  for (const m of content.matchAll(internalUrlRe)) {
+    const host = (m[1] ?? "").toLowerCase();
+    const port = m[2] ?? "";
+    if (host === "localhost" && !port) continue;
+    report("guard/network-domain", "internal network host or endpoint found", m.index);
+  }
+}
+
+/** @param {string} content @param {(ruleId: string, message: string, index: number) => void} report @param {boolean} isCodeFile */
+function checkCommercialContent(content, report, isCodeFile) {
+  const currencyRe =
+    /(?:£|\$|€)\s*\d+(?:,\d{3})*(?:\.\d{1,2}|,\d{2})?(?:\s*[kKmMbB]\b|\b)|\b\d+(?:,\d{3})*(?:\.\d{1,2}|,\d{2})?\s*(?:GBP|USD|EUR)\b/gi;
+  for (const m of content.matchAll(currencyRe)) {
+    if (isCodeFile && /^\$[0-9]$/.test(m[0])) continue;
+    report("guard/currency", "currency amount found", m.index);
+  }
+  const commTermsRe =
+    /\b(?:day[- ]rates?|hourly[- ]rates?|daily[- ]rates?|retainer[- ]fees?|contract[- ]values?|profit[- ]margins?|headcounts?)\b/gi;
+  for (const m of content.matchAll(commTermsRe)) {
+    report("guard/commercial-terms", "commercial rate/fee/margin term found", m.index);
+  }
+  const revRe =
+    /\b(?:annual|business|client|company|quarterly|recurring|total)\s+revenue\b|\brevenue\s*(?:of|was|is|reached|target|growth)\b/gi;
+  for (const m of content.matchAll(revRe)) {
+    report("guard/commercial-revenue", "commercial revenue disclosure found", m.index);
+  }
+}
+
+/** @param {string} content @param {(ruleId: string, message: string, index: number) => void} report */
+function checkEmailContent(content, report) {
+  const emailRe = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+  for (const m of content.matchAll(emailRe)) {
+    const before = content.slice(Math.max(0, m.index - 64), m.index);
+    if (/https?:\/\/[^\s"'`<>@]*$/i.test(before)) continue;
+    const email = m[0];
+    const lower = email.toLowerCase();
+    const isAllowed = ALLOWED_EMAIL_DOMAINS.some(
+      (d) => lower.endsWith(`@${d}`) || lower.endsWith(`.${d}`),
+    );
+    if (!isAllowed) report("guard/email-allowlist", "non-allowlisted email found", m.index);
+  }
+}
+
+/** @param {string} content @param {(ruleId: string, message: string, index: number) => void} report */
+function checkCredentialContent(content, report) {
+  const privKeyRe = /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/g;
+  for (const m of content.matchAll(privKeyRe)) {
+    report("guard/credentials", "private key block detected", m.index);
+  }
+  const tokenRe =
+    /\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[0-9a-zA-Z]{20,}|github_pat_[0-9a-zA-Z_]{20,}|glpat-[0-9a-zA-Z_-]{20,}|sk-(?:ant-|proj-|live-|test-)?[0-9a-zA-Z_-]{20,}|sntry[su]_[0-9a-zA-Z+/=_.-]{20,}|xox[baprs]-[0-9a-zA-Z-]{20,})\b/g;
+  for (const m of content.matchAll(tokenRe)) {
+    report("guard/credentials", "secret token marker detected", m.index);
+  }
+  const urlCredRe = /\bhttps?:\/\/[^\s/:@"'`<>]+:[^\s/@"'`<>]+@[a-zA-Z0-9.-]+/gi;
+  for (const m of content.matchAll(urlCredRe)) {
+    report("guard/credentials", "URL userinfo credential detected", m.index);
+  }
+  const credAssignRe =
+    /(?:password|passwd|api[-_]?key|secret[-_]?key|client[-_]?secret|access[-_]?token|auth[-_]?token|bearer\s+[a-zA-Z0-9_.-]+)\s*[:=]/gi;
+  for (const m of content.matchAll(credAssignRe)) {
+    report("guard/credentials", "credential assignment pattern detected", m.index);
+  }
+}
+
+/** @param {string} content @param {(ruleId: string, message: string, index: number) => void} report */
+function checkCommentContent(content, report) {
+  const commentRe = /<!--([\s\S]*?)-->|{#([\s\S]*?)#}/g;
+  for (const m of content.matchAll(commentRe)) {
+    const body = m[1] ?? m[2] ?? "";
+    const hit = body.match(
+      /\b(?:password|passwd|api[-_]?key|secret[-_]?key|client[-_]?secret|auth[-_]?token|access[-_]?token|internal[-_]?only)\b|\bclient\s*[:=]/i,
+    );
+    if (hit) report("guard/comment-secrets", "credential or client marker found in comment", m.index);
+  }
+}
+
 /**
  * Scan a single file's content against content guardrails.
  * Returns an array of violations: { check, file, line, message }.
@@ -159,110 +264,11 @@ export function checkContent(relPath, content) {
     });
   };
 
-  // 1. Internal filesystem paths (Unix host roots, sensitive home dot-paths, Windows drives)
-  const pathRe =
-    /(?:^|[\s"'`<(])(\/(?:opt|home|Users|Volumes|private|root|srv|etc|var)\/[a-zA-Z0-9_.-]+|~\/(?:\.(?:agents|local|ssh|aws|gnupg|openclaw|config|kube|docker|npmrc|netrc)\b[a-zA-Z0-9_./-]*|\.[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_./-]+)|[A-Za-z]:\\[a-zA-Z0-9_.\\]+)/g;
-  for (const m of content.matchAll(pathRe)) {
-    const hit = m[1] ?? m[0];
-    report("guard/filesystem-paths", "internal filesystem path found", m.index + m[0].indexOf(hit));
-  }
-
-  // 2. IP addresses (IPv4 and IPv6)
-  const ipv4Re =
-    /(?<![A-Za-z]\/|\d\.)\b(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\b(?!\.\d)/g;
-  for (const m of content.matchAll(ipv4Re)) {
-    const after = content.slice(m.index + m[0].length, m.index + m[0].length + 6);
-    if (m[0] === "127.0.0.1" && isCodeFile && !/^:[1-9]/.test(after)) continue;
-    report("guard/network-ip", "IP address found", m.index);
-  }
-  const ipv6Re = /\b(?:f[cd][0-9a-f]{2}|fe80|2[0-9a-f]{3}):(?:[0-9a-f]{0,4}:){1,6}[0-9a-f]{1,4}\b/gi;
-  for (const m of content.matchAll(ipv6Re)) {
-    report("guard/network-ip", "IPv6 address found", m.index);
-  }
-
-  // 3. Internal network domains and unqualified internal host URLs
-  const domainRe =
-    /\b[a-zA-Z0-9.-]+\.(?:ts\.net|tailscale\.net|internal|local|lan|home\.arpa|corp|localdomain)\b/gi;
-  for (const m of content.matchAll(domainRe)) {
-    report("guard/network-domain", "internal network domain found", m.index);
-  }
-  const internalUrlRe =
-    /\b(?:https?|wss?|ssh):\/\/(?:[^\s/:@"'`<>]+@)?([a-zA-Z][a-zA-Z0-9-]*)(:\d+)?(?=[/?#"'`\s<>)]|$)/gi;
-  for (const m of content.matchAll(internalUrlRe)) {
-    const host = (m[1] ?? "").toLowerCase();
-    const port = m[2] ?? "";
-    if (host === "localhost" && !port) continue;
-    report("guard/network-domain", "internal network host or endpoint found", m.index);
-  }
-
-  // 4. Currency amounts / pricing
-  const currencyRe =
-    /(?:£|\$|€)\s*\d+(?:,\d{3})*(?:\.\d{1,2}|,\d{2})?(?:\s*[kKmMbB]\b|\b)|\b\d+(?:,\d{3})*(?:\.\d{1,2}|,\d{2})?\s*(?:GBP|USD|EUR)\b/gi;
-  for (const m of content.matchAll(currencyRe)) {
-    if (isCodeFile && /^\$[0-9]$/.test(m[0])) continue;
-    report("guard/currency", "currency amount found", m.index);
-  }
-
-  // 5. Commercial rate/fee/margin/headcount terms
-  const commTermsRe =
-    /\b(?:day[- ]rates?|hourly[- ]rates?|daily[- ]rates?|retainer[- ]fees?|contract[- ]values?|profit[- ]margins?|headcounts?)\b/gi;
-  for (const m of content.matchAll(commTermsRe)) {
-    report("guard/commercial-terms", "commercial rate/fee/margin term found", m.index);
-  }
-
-  // 6. Commercial revenue statement
-  const revRe =
-    /\b(?:annual|business|client|company|quarterly|recurring|total)\s+revenue\b|\brevenue\s*(?:of|was|is|reached|target|growth)\b/gi;
-  for (const m of content.matchAll(revRe)) {
-    report("guard/commercial-revenue", "commercial revenue disclosure found", m.index);
-  }
-
-  // 7. Non-allowlisted email addresses (ignoring https://dsn@host URL userinfo)
-  const emailRe = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-  for (const m of content.matchAll(emailRe)) {
-    const before = content.slice(Math.max(0, m.index - 64), m.index);
-    if (/https?:\/\/[^\s"'`<>@]*$/i.test(before)) continue;
-    const email = m[0];
-    const lower = email.toLowerCase();
-    const isAllowed = ALLOWED_EMAIL_DOMAINS.some(
-      (d) => lower.endsWith(`@${d}`) || lower.endsWith(`.${d}`),
-    );
-    if (!isAllowed) {
-      report("guard/email-allowlist", "non-allowlisted email found", m.index);
-    }
-  }
-
-  // 8. Credentials and secrets
-  const privKeyRe = /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/g;
-  for (const m of content.matchAll(privKeyRe)) {
-    report("guard/credentials", "private key block detected", m.index);
-  }
-  const tokenRe =
-    /\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[0-9a-zA-Z]{20,}|github_pat_[0-9a-zA-Z_]{20,}|glpat-[0-9a-zA-Z_-]{20,}|sk-(?:ant-|proj-|live-|test-)?[0-9a-zA-Z_-]{20,}|sntry[su]_[0-9a-zA-Z+/=_.-]{20,}|xox[baprs]-[0-9a-zA-Z-]{20,})\b/g;
-  for (const m of content.matchAll(tokenRe)) {
-    report("guard/credentials", "secret token marker detected", m.index);
-  }
-  const urlCredRe = /\bhttps?:\/\/[^\s/:@"'`<>]+:[^\s/@"'`<>]+@[a-zA-Z0-9.-]+/gi;
-  for (const m of content.matchAll(urlCredRe)) {
-    report("guard/credentials", "URL userinfo credential detected", m.index);
-  }
-  const credAssignRe =
-    /(?:password|passwd|api[-_]?key|secret[-_]?key|client[-_]?secret|access[-_]?token|auth[-_]?token|bearer\s+[a-zA-Z0-9_.-]+)\s*[:=]/gi;
-  for (const m of content.matchAll(credAssignRe)) {
-    report("guard/credentials", "credential assignment pattern detected", m.index);
-  }
-
-  // 9. Comments containing credential or client markers
-  const commentRe = /<!--([\s\S]*?)-->|{#([\s\S]*?)#}/g;
-  for (const m of content.matchAll(commentRe)) {
-    const body = m[1] ?? m[2] ?? "";
-    const hit = body.match(
-      /\b(?:password|passwd|api[-_]?key|secret[-_]?key|client[-_]?secret|auth[-_]?token|access[-_]?token|internal[-_]?only)\b|\bclient\s*[:=]/i,
-    );
-    if (hit) {
-      report("guard/comment-secrets", "credential or client marker found in comment", m.index);
-    }
-  }
+  checkNetworkContent(content, report, isCodeFile);
+  checkCommercialContent(content, report, isCodeFile);
+  checkEmailContent(content, report);
+  checkCredentialContent(content, report);
+  checkCommentContent(content, report);
 
   return violations;
 }
