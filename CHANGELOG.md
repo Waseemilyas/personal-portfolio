@@ -1,5 +1,10 @@
 # Release notes
 
+## v2026.12.22.1 — 22 December 2026
+
+The site check is easier to follow, with its main check reduced from 143 complexity points to 6.
+
+
 ## v2026.12.21.1 — 21 December 2026
 
 Browser error reports no longer include shared trace IDs or visitor context.
