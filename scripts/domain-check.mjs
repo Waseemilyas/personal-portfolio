@@ -173,66 +173,96 @@ function pagesProblems(/** @type {string} */ domain, /** @type {PagesFacts} */ p
 /** The CA named by an issue/issuewild value ("" when it forbids issuance). */
 const caOf = (/** @type {string} */ value) => value.split(";")[0].trim().toLowerCase();
 
+/** Every CAA rule broken at `at`; an unreadable or absent set ends the check there, as before. */
+function caaProblems(/** @type {string} */ at, /** @type {boolean} */ caaAd, /** @type {string[]} */ caa) {
+  const failures = [];
+  if (!caa.length) {
+    failures.push(`caa: ${at} publishes no CAA records, so any CA may issue certificates for it`);
+    return failures;
+  }
+  if (!caaAd) failures.push(`dnssec: ${at} CAA answer is not DNSSEC-authenticated`);
+  /** @type {Caa[]} */
+  let records;
+  try {
+    records = caa.map(parseCaa);
+  } catch (error) {
+    failures.push(`caa: ${at} ${/** @type {Error} */ (error).message}`);
+    return failures;
+  }
+  const allowed = Object.keys(ALLOWED_CAS);
+  const issue = new Set(records.filter((r) => r.tag === "issue").map((r) => caOf(r.value)).filter(Boolean));
+  const extra = [...issue].filter((ca) => !allowed.includes(ca));
+  const missing = allowed.filter((ca) => !issue.has(ca));
+  if (extra.length) failures.push(`caa: ${at} also lets ${extra.join(", ")} issue; allow only ${allowed.join(", ")}`);
+  if (missing.length) failures.push(`caa: ${at} does not let ${missing.join(", ")} issue, so GitHub Pages cannot renew its certificate`);
+  const wild = records.filter((r) => r.tag === "issuewild");
+  if (!wild.length || wild.some((r) => caOf(r.value))) {
+    failures.push(`caa: ${at} must forbid wildcard certificates with a single issuewild ";" record`);
+  }
+  const unknownCritical = records.filter((r) => r.flags & 128 && !["issue", "issuewild", "iodef"].includes(r.tag));
+  if (unknownCritical.length) failures.push(`caa: ${at} has a critical ${unknownCritical[0].tag} record no CA may ignore`);
+  return failures;
+}
+
+/** Every DNS rule broken by one resolver's answers for `domain`. */
+function dnsProblems(/** @type {string} */ domain, /** @type {DnsFacts} */ { resolver, ad, caa, caaAd, https, httpsAd }) {
+  const at = `${domain} (${resolver})`;
+  const failures = [];
+  if (!ad) failures.push(`dnssec: ${at} answer is not DNSSEC-authenticated`);
+  for (const problem of httpsRecordProblems(domain, https)) failures.push(`https-rr: ${at} ${problem}`);
+  if (https.length && !httpsAd) failures.push(`dnssec: ${at} HTTPS record answer is not DNSSEC-authenticated`);
+  failures.push(...caaProblems(at, caaAd, caa));
+  return failures;
+}
+
+/** Every way a served certificate breaks the CAA policy or is near expiry. */
+function certProblems(/** @type {Date} */ now, /** @type {CertFacts[]} */ certs) {
+  const issuers = Object.values(ALLOWED_CAS);
+  const problems = [];
+  for (const { host, issuer, validTo } of certs) {
+    if (!issuers.includes(issuer)) {
+      problems.push(`${host} certificate is from ${issuer || "an unnamed issuer"}, which the CAA does not allow; its renewal will fail until ALLOWED_CAS and the CAA records name that CA`);
+    }
+    const days = Math.floor((validTo.getTime() - now.getTime()) / 86_400_000);
+    if (days < MIN_DAYS) problems.push(`${host} certificate expires in ${days} days (renewal is overdue; check CAA and GitHub Pages' certificate status)`);
+  }
+  return problems;
+}
+
+/** Every plain-http answer that is not a permanent redirect to https://. */
+function redirectProblems(/** @type {RedirectFacts[]} */ redirects) {
+  const problems = [];
+  for (const { url, status, location } of redirects) {
+    if (![301, 308].includes(status) || !location.startsWith("https://")) {
+      problems.push(`${url} answered ${status}${location ? ` → ${location}` : ""}, not a permanent redirect to https://`);
+    }
+  }
+  return problems;
+}
+
+/** Every way the live home page's error reports fail to route through the tunnel. */
+function ingestProblems(/** @type {string} */ domain, /** @type {IngestFacts} */ { page, tunnel, own, foreign }) {
+  if (!tunnel) return [`${page} does not route browser reports through the shared capped tunnel`];
+  const problems = [];
+  if (own !== 200) problems.push(`report tunnel answered ${own} to a report from https://${domain}, so the site's own error reports are refused`);
+  if (foreign !== 403) problems.push(`report tunnel answered ${foreign} to a report from another website, so the origin restriction is not active`);
+  return problems;
+}
+
+/** Every way the published security.txt is missing or breaks RFC 9116. */
+function securityTxtFailures(/** @type {Date} */ now, /** @type {SecurityTxtFacts} */ { url, status, text }) {
+  if (status !== 200) return [`${url} answered ${status}, so there is no published way to report a security problem`];
+  return securityTxtProblems(text, { url, now, minDays: MIN_DAYS }).map((problem) => `${url} ${problem}`);
+}
+
 /** Every rule broken by the observed facts, as plain sentences. */
 export function evaluate(/** @type {Facts} */ facts) {
   const failures = [];
-  const allowed = Object.keys(ALLOWED_CAS);
-  for (const { resolver, ad, caa, caaAd, https, httpsAd } of facts.dns) {
-    const at = `${facts.domain} (${resolver})`;
-    if (!ad) failures.push(`dnssec: ${at} answer is not DNSSEC-authenticated`);
-    for (const problem of httpsRecordProblems(facts.domain, https)) failures.push(`https-rr: ${at} ${problem}`);
-    if (https.length && !httpsAd) failures.push(`dnssec: ${at} HTTPS record answer is not DNSSEC-authenticated`);
-    if (!caa.length) {
-      failures.push(`caa: ${at} publishes no CAA records, so any CA may issue certificates for it`);
-      continue;
-    }
-    if (!caaAd) failures.push(`dnssec: ${at} CAA answer is not DNSSEC-authenticated`);
-    /** @type {Caa[]} */
-    let records;
-    try {
-      records = caa.map(parseCaa);
-    } catch (error) {
-      failures.push(`caa: ${at} ${/** @type {Error} */ (error).message}`);
-      continue;
-    }
-    const issue = new Set(records.filter((r) => r.tag === "issue").map((r) => caOf(r.value)).filter(Boolean));
-    const extra = [...issue].filter((ca) => !allowed.includes(ca));
-    const missing = allowed.filter((ca) => !issue.has(ca));
-    if (extra.length) failures.push(`caa: ${at} also lets ${extra.join(", ")} issue; allow only ${allowed.join(", ")}`);
-    if (missing.length) failures.push(`caa: ${at} does not let ${missing.join(", ")} issue, so GitHub Pages cannot renew its certificate`);
-    const wild = records.filter((r) => r.tag === "issuewild");
-    if (!wild.length || wild.some((r) => caOf(r.value))) {
-      failures.push(`caa: ${at} must forbid wildcard certificates with a single issuewild ";" record`);
-    }
-    const unknownCritical = records.filter((r) => r.flags & 128 && !["issue", "issuewild", "iodef"].includes(r.tag));
-    if (unknownCritical.length) failures.push(`caa: ${at} has a critical ${unknownCritical[0].tag} record no CA may ignore`);
-  }
-  const issuers = Object.values(ALLOWED_CAS);
-  for (const { host, issuer, validTo } of facts.certs) {
-    if (!issuers.includes(issuer)) {
-      failures.push(`cert: ${host} certificate is from ${issuer || "an unnamed issuer"}, which the CAA does not allow; its renewal will fail until ALLOWED_CAS and the CAA records name that CA`);
-    }
-    const days = Math.floor((validTo.getTime() - facts.now.getTime()) / 86_400_000);
-    if (days < MIN_DAYS) failures.push(`cert: ${host} certificate expires in ${days} days (renewal is overdue; check CAA and GitHub Pages' certificate status)`);
-  }
-  for (const { url, status, location } of facts.redirects) {
-    if (![301, 308].includes(status) || !location.startsWith("https://")) {
-      failures.push(`https: ${url} answered ${status}${location ? ` → ${location}` : ""}, not a permanent redirect to https://`);
-    }
-  }
-  const { page, tunnel, own, foreign } = facts.ingest;
-  if (!tunnel) {
-    failures.push(`ingest: ${page} does not route browser reports through the shared capped tunnel`);
-  } else {
-    if (own !== 200) failures.push(`ingest: report tunnel answered ${own} to a report from https://${facts.domain}, so the site's own error reports are refused`);
-    if (foreign !== 403) failures.push(`ingest: report tunnel answered ${foreign} to a report from another website, so the origin restriction is not active`);
-  }
-  const { url, status, text } = facts.securityTxt;
-  if (status !== 200) {
-    failures.push(`security-txt: ${url} answered ${status}, so there is no published way to report a security problem`);
-  } else {
-    for (const problem of securityTxtProblems(text, { url, now: facts.now, minDays: MIN_DAYS })) failures.push(`security-txt: ${url} ${problem}`);
-  }
+  for (const entry of facts.dns) failures.push(...dnsProblems(facts.domain, entry));
+  for (const problem of certProblems(facts.now, facts.certs)) failures.push(`cert: ${problem}`);
+  for (const problem of redirectProblems(facts.redirects)) failures.push(`https: ${problem}`);
+  for (const problem of ingestProblems(facts.domain, facts.ingest)) failures.push(`ingest: ${problem}`);
+  for (const problem of securityTxtFailures(facts.now, facts.securityTxt)) failures.push(`security-txt: ${problem}`);
   for (const problem of pagesProblems(facts.domain, facts.pages)) failures.push(`pages: ${problem}`);
   return failures;
 }
