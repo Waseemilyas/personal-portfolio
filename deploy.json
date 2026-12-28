@@ -4,5 +4,6 @@
   "text": true,
   "owner": "GitHub Actions .github/workflows/deploy.yml",
   "platform": "GitHub Pages",
-  "preview": false
+  "preview": false,
+  "served": { "notes": true }
 }
